@@ -1,0 +1,562 @@
+' Single connected UML model: each declared production class appears once.
+@startuml unified_system
+allowmixing
+top to bottom direction
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 16
+skinparam titleFontSize 28
+skinparam titleFontStyle bold
+skinparam classAttributeFontSize 16
+skinparam classFontStyle bold
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam roundcorner 0
+skinparam packageStyle rectangle
+skinparam linetype ortho
+skinparam nodesep 70
+skinparam ranksep 95
+skinparam ArrowFontSize 12
+skinparam ArrowThickness 1.2
+skinparam classBorderColor #52677A
+skinparam packageBorderColor #8A9CAA
+skinparam NoteBackgroundColor #FFFBEF
+skinparam NoteBorderColor #B8AD89
+hide circle
+hide empty members
+title AI Power Social News Platform\nUnified UML Class Diagram | Preliminary Implementation | INFO 5100 Assignment 5
+' Entry points & configuration
+class "main.py" as Entry <<module>> #F1F1F5
+' ai_power_social_news_platform/__main__.py
+class "__main__.py" as CLI <<module>> #F1F1F5 {
+  {static} {method} + main(argv: list[str] | None = None) : int
+}
+' ai_power_social_news_platform/config.py:9
+class "Settings" as Settings <<frozen dataclass>> #EAF3F8 {
+  {field} + api_key : str
+  {field} + model : str
+  {method} + __post_init__() : None
+  {static} {method} + from_env(env_file: str | Path | None = None) : Settings
+}
+note bottom of CLI
+Standalone CLI bypasses Orchestrator.
+--check-input loads input/context without a model call.
+Normal run creates the engine and saves its result.
+end note
+' System collaboration | control, Agent interfaces and shared contracts
+' Internal Orchestration Layer
+class "pipeline.Pipeline" as Pipeline <<alias>> #F1F1F5
+' ai_power_social_news_platform/orchestrator.py:32
+class "Orchestrator" as Orchestrator <<implemented control>> #EAF3F8 {
+  {field} + news_collector : NewsCollector
+  {field} + evidence_provider : EvidenceProvider
+  {field} + text_summarizer : TextSummarizer
+  {field} + video_summarizer : VideoSummarizer
+  {field} + post_creator : PostCreator
+  {method} + __init__(news_collector: NewsCollector, evidence_provider: EvidenceProvider,\n    text_summarizer: TextSummarizer, video_summarizer: VideoSummarizer,\n    post_creator: PostCreator) : None
+  {method} + run_to_review(trends: XTrendsJSON, *, observed_at: datetime, topic: str,\n    as_of: str, history: Sequence[TrendSnapshot] = (), asset_root: Path | None =\n    None) : ReviewPackage
+  {method} + run_from_posts(collected_posts: CollectedPosts, *, topic: str, as_of: str,\n    asset_root: Path | None = None) : ReviewPackage
+  {method} + prepare_review(collected_posts: CollectedPosts, *, text: TextSummaryResult,\n    evidence: EvidenceResult) : ReviewPackage [guard: Social Post Text required]
+  {method} + publish(review: ReviewPackage, approval: HumanApproval) : PublishedXPost
+}
+' ai_power_social_news_platform/review.py
+class "review.py" as Review <<module>> #F1F1F5 {
+  {static} {method} + require_approval(draft: PublicationDraft, approval: HumanApproval) : None
+}
+note bottom of Pipeline
+Pipeline = Orchestrator: the same class object.
+Not a subclass or second workflow engine.
+end note
+note bottom of Orchestrator
+run_from_posts: evidence then text, each with a deep copy.
+The branches do not consume each other's output.
+prepare_review joins text + evidence, then requests video.
+Stops at ReviewPackage; publish is a separate call.
+Human decision is external, never automatically approved.
+Exceptions propagate. No async, persisted state or recovery.
+end note
+' Agent 01 | news_collector
+' ai_power_social_news_platform/news_collector/agent.py:9
+class "NewsCollector\nAgent 01 - News Collector" as NewsCollector <<stub>> #FFF1DE {
+  {method} + run(trends: XTrendsJSON, *, observed_at: datetime, history:\n    Sequence[TrendSnapshot] = ()) : CollectedPosts [raises NotImplementedError]
+}
+note bottom of NewsCollector
+Interface only. X search and Gemini exploration are future work.
+No trend algorithm, scheduler, history store or API client.
+end note
+' Agent 02 | evidence_provider
+' ai_power_social_news_platform/evidence_provider/agent.py:6
+class "EvidenceProvider\nAgent 02 - Evidence Provider" as EvidenceProvider <<stub>> #FFF1DE {
+  {method} + run(collected_posts: CollectedPosts) : EvidenceResult [raises\n    NotImplementedError]
+}
+' Agent 04 | video_summarizer
+' ai_power_social_news_platform/video_summarizer/agent.py:6
+class "VideoSummarizer\nAgent 04 - Video Summarizer" as VideoSummarizer <<stub>> #FFF1DE {
+  {method} + run(voiceover_script: str, collected_posts: CollectedPosts) : ShortVideo\n    [raises NotImplementedError]
+}
+note bottom of VideoSummarizer
+No TTS, capture, composition or video API implementation.
+Output contract references only the final video file.
+end note
+' Agent 05 | post_creator
+' ai_power_social_news_platform/post_creator/agent.py:7
+class "PostCreator\nAgent 05 - Post Creator" as PostCreator <<partial>> #FFF1DE {
+  {method} + run(draft: PublicationDraft, approval: HumanApproval) : PublishedXPost [raises\n    NotImplementedError]
+}
+note bottom of PostCreator
+Approval check implemented; X publishing is a stub.
+Never fabricates a successful publication receipt.
+end note
+' Shared inter-Agent contracts | contracts.py
+' ai_power_social_news_platform/contracts.py:16
+class "CollectedPosts" as CollectedPosts <<TypedDict>> #EAF4E7 {
+  {field} + data : list[JSONRecord]
+  {field} + includes : NotRequired[JSONRecord]
+  {field} + meta : NotRequired[JSONRecord]
+}
+' ai_power_social_news_platform/contracts.py:25
+class "TrendSnapshot" as TrendSnapshot <<frozen dataclass>> #EAF4E7 {
+  {field} + observed_at : datetime
+  {field} + trends : XTrendsJSON
+}
+' ai_power_social_news_platform/contracts.py:32
+class "VerifiedClaim" as VerifiedClaim <<TypedDict>> #EAF4E7 {
+  {field} + id : str
+  {field} + text : str
+  {field} + evidence_ids : list[str]
+  {field} + post_ids : NotRequired[list[str]]
+}
+' ai_power_social_news_platform/contracts.py:39
+class "SupportingEvidence" as SupportingEvidence <<TypedDict>> #EAF4E7 {
+  {field} + id : str
+  {field} + url : str
+  {field} + excerpt : NotRequired[str]
+}
+' ai_power_social_news_platform/contracts.py:45
+class "OriginalSource" as OriginalSource <<TypedDict>> #EAF4E7 {
+  {field} + url : str
+  {field} + publisher : NotRequired[str]
+  {field} + published_at : NotRequired[str]
+  {field} + earliest_traceable : NotRequired[bool]
+}
+' ai_power_social_news_platform/contracts.py:53
+class "EvidenceResult" as EvidenceResult <<dataclass>> #EAF4E7 {
+  {field} + verified_claims : list[VerifiedClaim]
+  {field} + supporting_evidence : list[SupportingEvidence]
+  {field} + original_sources : list[OriginalSource]
+}
+' ai_power_social_news_platform/contracts.py:62
+class "TextSummaryResult" as TextSummaryResult <<dataclass>> #EAF4E7 {
+  {field} + voiceover_script : str
+  {field} + news_brief : str | None = None
+  {field} + social_post_text : str | None = None
+  {field} + voiceover_details : JSONRecord
+}
+' ai_power_social_news_platform/contracts.py:73
+class "ShortVideo" as ShortVideo <<frozen dataclass>> #EAF4E7 {
+  {field} + file_path : str
+}
+' ai_power_social_news_platform/contracts.py:80
+class "PublicationDraft" as PublicationDraft <<frozen dataclass>> #EAF4E7 {
+  {field} + social_post_text : str
+  {field} + short_video : ShortVideo
+  {field} + original_source_links : tuple[str, ...]
+  {field} + supporting_evidence_links : tuple[str, ...] = ()
+}
+' ai_power_social_news_platform/contracts.py:90
+class "ReviewPackage" as ReviewPackage <<dataclass>> #EAF4E7 {
+  {field} + draft : PublicationDraft
+  {field} + text : TextSummaryResult
+  {field} + evidence : EvidenceResult
+}
+' ai_power_social_news_platform/contracts.py:99
+class "HumanApproval" as HumanApproval <<frozen dataclass>> #EAF4E7 {
+  {field} + approved : bool
+  {field} + reviewed_draft : PublicationDraft
+  {field} + reviewer : str
+}
+' ai_power_social_news_platform/contracts.py:112
+class "PublishedXPost" as PublishedXPost <<frozen dataclass>> #EAF4E7 {
+  {field} + post_id : str
+  {field} + post_url : str
+  {field} + source_reply_ids : tuple[str, ...] = ()
+}
+class "Type aliases (contracts.py)" as Aliases <<aliases>> #F1F1F5 {
+  {field} JSONRecord = dict[str, Any]
+  {field} XTrendsJSON = JSONRecord | list[JSONRecord]
+}
+note bottom of HumanApproval
+External decision about one PublicationDraft.
+Checks approved=True, nonblank reviewer and equal draft.
+Does not authenticate reviewer or verify video bytes.
+end note
+note bottom of TextSummaryResult
+Only voiceover_script is currently generated.
+news_brief and social_post_text remain None.
+voiceover_details preserves the complete engine result
+as JSON, including provenance; it is not a model reference.
+end note
+note bottom of VerifiedClaim
+evidence_ids and post_ids are string values.
+They do not hold evidence/post objects.
+Research and earliest-source identification are unimplemented.
+end note
+' Text Summarizer | implemented generation path and models
+' Agent 03 | text_summarizer | generation
+' ai_power_social_news_platform/text_summarizer/adapter.py:11
+class "TextSummarizer\nAgent 03 - Text Summarizer" as TextSummarizer <<partial>> #FFF1DE {
+  {field} + voiceover_agent : TextSummarizerAgent
+  {method} + __init__(voiceover_agent: TextSummarizerAgent) : None
+  {method} + generate_voiceover(collected_posts: CollectedPosts, *, topic: str, as_of: str,\n    asset_root: Path | None = None) : SummarizerResult
+  {method} + generate_news_brief(collected_posts: CollectedPosts, *, topic: str, as_of:\n    str) : str [raises NotImplementedError]
+  {method} + generate_social_post_text(collected_posts: CollectedPosts, *, topic: str,\n    as_of: str) : str [raises NotImplementedError]
+  {method} + run(collected_posts: CollectedPosts, *, topic: str, as_of: str, asset_root:\n    Path | None = None) : TextSummaryResult
+}
+' ai_power_social_news_platform/text_summarizer/agent.py:33
+class "TextSummarizerAgent" as TextSummarizerAgent <<implemented>> #EAF3F8 {
+  {field} + llm_client : OpenAILLMClient
+  {field} + context_root : Path | None
+  {method} + __init__(llm_client: OpenAILLMClient, *, context_root: Path | None = None)
+  {method} + run(news_input: NewsInput | dict | PreparedNews) : SummarizerResult
+}
+' ai_power_social_news_platform/text_summarizer/agent.py
+class "text_summarizer/agent.py" as Validation <<module>> #F1F1F5 {
+  {static} {method} + validate_content(content: GeneratedContent, news: NewsInput) : None
+}
+note bottom of TextSummarizerAgent
+Existing voiceover engine behind Agent 03, not a sixth Agent.
+Checks input/source-index consistency and generated references.
+Checks spoken_text spans and available visual references.
+These checks do not verify news facts or audio duration.
+Word-count target is 85-95; no automatic rewrite.
+end note
+' Agent 03 | text_summarizer | input / output
+' ai_power_social_news_platform/text_summarizer/input_loader.py
+class "text_summarizer/input_loader.py" as InputLoader <<module>> #F1F1F5 {
+  {static} {method} + json_snapshot(value: dict) : tuple[dict, str]
+  {static} {method} + prepare_news(payload: NewsInput | dict, *, topic: str | None = None, as_of:\n    str | None = None, asset_root: Path | None = None) : PreparedNews
+  {static} {method} - _adapt_posts(raw: dict, topic: str | None, as_of: str | None) :\n    tuple[NewsInput, dict]
+  {static} {method} + load_news_input(path: str | Path, *, topic: str | None = None, as_of: str |\n    None = None, asset_root: str | Path | None = None) : PreparedNews
+}
+' ai_power_social_news_platform/text_summarizer/output_writer.py
+class "text_summarizer/output_writer.py" as Writer <<module>> #F1F1F5 {
+  {static} {method} - _cell(value: str) : str
+  {static} {method} + render_markdown(result: SummarizerResult) : str
+  {static} {method} + save_result(result: SummarizerResult, output_dir: str | Path) : Path
+}
+note bottom of Writer
+Creates a fresh output folder; refuses existing directories.
+Saves result.json and the four-section result.md.
+end note
+' Agent 03 | context_loader.py
+' ai_power_social_news_platform/text_summarizer/context_loader.py
+class "text_summarizer/context_loader.py" as ContextLoader <<module>> #F1F1F5 {
+  {static} {method} + build_context(news: NewsInput, root: Path | None = None) : Context
+}
+' ai_power_social_news_platform/text_summarizer/context_loader.py:31
+class "Context" as Context <<frozen dataclass>> #EAF3F8 {
+  {field} + messages : list[dict[str, str]]
+  {field} + hashes : dict[str, str]
+}
+artifact "prompts/system_prompt.md" as SystemPrompt #FFFBEF
+artifact "prompts/style_profile.md" as StyleProfile #FFFBEF
+note bottom of ContextLoader
+System: original System Prompt + TRANSPORT_INSTRUCTIONS.
+Developer: Style Profile. User: serialized NewsInput.
+Hashes both documents and transport instructions.
+No Few-shot Examples; no image/video bytes are supplied.
+120,000-character limit; reject rather than truncate.
+end note
+' Agent 03 | llm_client.py
+' ai_power_social_news_platform/text_summarizer/llm_client.py:24
+class "OpenAILLMClient" as OpenAILLMClient <<implemented>> #EAF3F8 {
+  {field} + settings : Settings
+  {method} + __init__(settings: Settings)
+  {method} + generate(context: Context) : LLMReply
+}
+' ai_power_social_news_platform/text_summarizer/llm_client.py:18
+class "LLMReply" as LLMReply <<frozen dataclass>> #EAF3F8 {
+  {field} + content : GeneratedContent
+  {field} + model : str
+  {field} + response_id : str
+}
+' ai_power_social_news_platform/text_summarizer/llm_client.py:13
+class "LLMError" as LLMError <<class>> #EAF3F8 {
+}
+note bottom of OpenAILLMClient
+Official SDK; responses.parse(text_format=GeneratedContent).
+store=False, truncation=disabled; max_output_tokens=6000.
+120s timeout, up to 2 SDK retries; no tools or agent framework.
+Refusal, incomplete output and invalid schema raise LLMError.
+Credentials remain local; error messages are sanitized.
+end note
+' Agent 03 | schemas.py | validated data models
+' ai_power_social_news_platform/text_summarizer/schemas.py:10
+class "Contract" as Contract <<class>> #F0EAF7 {
+  {static} {field} + model_config = ConfigDict(\n    extra="forbid", hide_input_in_errors=True)
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:25
+class "Fact" as Fact <<Pydantic>> #F0EAF7 {
+  {field} + id : Identifier
+  {field} + text : Text
+  {field} + source_urls : list[str]
+  {static} {method} + valid_urls(values: list[str]) : list[str]
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:36
+class "Post" as Post <<Pydantic>> #F0EAF7 {
+  {field} + id : Identifier
+  {field} + text : Text
+  {field} + original_id : str | None = None
+  {field} + author : str | None = None
+  {field} + created_at : str | None = None
+  {field} + lang : str | None = None
+  {field} + source_url : str | None = None
+  {field} + url_origin : Literal['provided', 'constructed', 'missing'] = 'missing'
+  {field} + metadata : dict[str, JsonValue]
+  {static} {method} + valid_url(value: str | None) : str | None
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:53
+class "VisualAsset" as VisualAsset <<Pydantic>> #F0EAF7 {
+  {field} + id : Identifier
+  {field} + kind : Literal['image', 'video', 'source']
+  {field} + source_refs : list[Identifier]
+  {field} + local_path : str | None = None
+  {field} + url : str | None = None
+  {field} + description : str | None = None
+  {field} + availability : Literal['available', 'missing', 'unverified'] = 'unverified'
+  {static} {method} + valid_url(value: str | None) : str | None
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:68
+class "NewsInput" as NewsInput <<Pydantic>> #F0EAF7 {
+  {field} + topic : Text
+  {field} + as_of : str
+  {field} + facts : list[Fact]
+  {field} + posts : list[Post]
+  {field} + visual_assets : list[VisualAsset]
+  {field} + source_notes : list[str]
+  {static} {method} + valid_as_of(value: str) : str
+  {method} + valid_news() : NewsInput
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:104
+class "SourceRecord" as SourceRecord <<Pydantic>> #F0EAF7 {
+  {field} + raw_pointer : str
+  {field} + original_id : str | None = None
+  {field} + urls : list[str]
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:110
+class "Provenance" as Provenance <<Pydantic>> #F0EAF7 {
+  {field} + input_sha256 : str
+  {field} + raw_input : dict[str, JsonValue]
+  {field} + source_index : dict[str, SourceRecord]
+  {field} + input_file : str | None = None
+  {field} + file_sha256 : str | None = None
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:118
+class "PreparedNews" as PreparedNews <<Pydantic>> #F0EAF7 {
+  {field} + news : NewsInput
+  {field} + provenance : Provenance
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:123
+class "ClaimSource" as ClaimSource <<Pydantic>> #F0EAF7 {
+  {field} + claim : Text
+  {field} + source_refs : list[Text]
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:128
+class "VisualBeat" as VisualBeat <<Pydantic>> #F0EAF7 {
+  {field} + spoken_text : Text
+  {field} + suggestion : Text
+  {field} + source_refs : list[Text]
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:134
+class "GeneratedContent" as GeneratedContent <<Pydantic>> #F0EAF7 {
+  {field} + story_angle : Text
+  {field} + voiceover_script : Text
+  {field} + claim_source_map : list[ClaimSource]
+  {field} + visual_plan : list[VisualBeat]
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:141
+class "RunMetadata" as RunMetadata <<Pydantic>> #F0EAF7 {
+  {field} + model : str
+  {field} + response_id : str
+  {field} + generated_at : datetime
+  {field} + context_sha256 : dict[str, str]
+  {field} + word_count : int
+  {field} + word_count_in_target : bool
+  {field} + audio_duration_verified : bool = False
+  {field} + requires_human_review : bool = True
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py:153
+class "SummarizerResult" as SummarizerResult <<Pydantic>> #F0EAF7 {
+  {field} + content : GeneratedContent
+  {field} + input : NewsInput
+  {field} + provenance : Provenance
+  {field} + metadata : RunMetadata
+}
+' ai_power_social_news_platform/text_summarizer/schemas.py
+class "text_summarizer/schemas.py" as SchemaHelpers <<module>> #F1F1F5 {
+  {static} {method} + check_url(value: str) : str
+}
+class "Schema type aliases" as SchemaTypes <<aliases>> #F1F1F5 {
+  {field} Text = Annotated[str, Field(min_length=1)]
+  {field} Identifier = Annotated[str, Field(\n    pattern="^[A-Za-z0-9][A-Za-z0-9_.:-]*$")]
+}
+note bottom of NewsInput
+Nonblank topic; ISO date or timezone-aware as_of.
+At least one fact or post; IDs globally unique within input.
+Asset source_refs must reference input facts or posts.
+Fact.source_urls requires at least one HTTP(S) URL.
+end note
+note bottom of GeneratedContent
+Strict structured output: four original content sections.
+claim_source_map has at least one claim; visual_plan has 4-6 beats.
+ClaimSource.source_refs requires at least one string.
+References are input IDs/URLs, not Python object associations.
+end note
+note bottom of Provenance
+Retains raw JSON, SHA-256 and source-index mappings.
+SourceRecord.raw_pointer locates original input records.
+Input file path/hash are populated by the file loader.
+end note
+note bottom of RunMetadata
+Records model, response ID, context hashes and word count.
+Human review is required; speech duration is not verified.
+end note
+' External SDK, API & base types
+class "openai.OpenAI" as OpenAI <<external SDK>> #E8EDF3
+interface "OpenAI Responses API" as OpenAIAPI <<external service>> #E8EDF3
+class "pydantic.BaseModel" as BaseModel <<external>> #E8EDF3
+class "RuntimeError" as RuntimeError <<built-in>> #E8EDF3
+EvidenceResult -[#13766F]-> "0..*" VerifiedClaim : verified_claims
+EvidenceResult -[#13766F]-> "0..*" SupportingEvidence : supporting_evidence
+EvidenceResult -[#13766F]-> "0..*" OriginalSource : original_sources
+PublicationDraft -[#13766F]-> "1" ShortVideo : short_video
+ReviewPackage -[#13766F]-> "1" PublicationDraft : draft
+ReviewPackage -[#13766F]-> "1" TextSummaryResult : text
+ReviewPackage -[#13766F]-> "1" EvidenceResult : evidence
+HumanApproval -[#13766F]-> "1" PublicationDraft : reviewed_draft
+Orchestrator -[#13766F]-> "1" NewsCollector : news_collector
+Orchestrator -[#13766F]-> "1" EvidenceProvider : evidence_provider
+Orchestrator -[#13766F]-> "1" TextSummarizer : text_summarizer
+Orchestrator -[#13766F]-> "1" VideoSummarizer : video_summarizer
+Orchestrator -[#13766F]-> "1" PostCreator : post_creator
+TextSummarizer -[#13766F]-> "1" TextSummarizerAgent : voiceover_agent
+TextSummarizerAgent -[#13766F]-> "1" OpenAILLMClient : llm_client
+LLMError -[#9B789D]-|> RuntimeError
+LLMReply -[#13766F]-> "1" GeneratedContent : content
+OpenAILLMClient -[#13766F]-> "1" Settings : settings
+Contract -[#9B789D]-|> BaseModel
+Fact -[#9B789D]-|> Contract
+Post -[#9B789D]-|> Contract
+VisualAsset -[#9B789D]-|> Contract
+NewsInput -[#13766F]-> "0..*" Fact : facts
+NewsInput -[#13766F]-> "0..*" Post : posts
+NewsInput -[#13766F]-> "0..*" VisualAsset : visual_assets
+NewsInput -[#9B789D]-|> Contract
+SourceRecord -[#9B789D]-|> Contract
+Provenance -[#13766F]-> "0..*" SourceRecord : source_index
+Provenance -[#9B789D]-|> Contract
+PreparedNews -[#13766F]-> "1" NewsInput : news
+PreparedNews -[#13766F]-> "1" Provenance : provenance
+PreparedNews -[#9B789D]-|> Contract
+ClaimSource -[#9B789D]-|> Contract
+VisualBeat -[#9B789D]-|> Contract
+GeneratedContent -[#13766F]-> "1..*" ClaimSource : claim_source_map
+GeneratedContent -[#13766F]-> "4..6" VisualBeat : visual_plan
+GeneratedContent -[#9B789D]-|> Contract
+RunMetadata -[#9B789D]-|> Contract
+SummarizerResult -[#13766F]-> "1" GeneratedContent : content
+SummarizerResult -[#13766F]-> "1" NewsInput : input
+SummarizerResult -[#13766F]-> "1" Provenance : provenance
+SummarizerResult -[#13766F]-> "1" RunMetadata : metadata
+SummarizerResult -[#9B789D]-|> Contract
+Pipeline .[#60758D].> Orchestrator : alias of
+Orchestrator .[#60758D].> Review : publish: check approval
+PostCreator .[#60758D].> Review : run: check approval
+TextSummarizer .[#60758D].> InputLoader : prepare_news
+TextSummarizerAgent .[#60758D].> InputLoader : prepare_news
+TextSummarizerAgent .[#60758D].> ContextLoader : build_context
+TextSummarizerAgent .[#60758D].> Validation : validate_content
+TextSummarizerAgent .[#60758D].> GeneratedContent : validate reply
+TextSummarizerAgent .[#60758D].> RunMetadata : create
+Orchestrator .[#60758D].> PublicationDraft : create
+InputLoader .[#60758D].> SourceRecord : create source index
+InputLoader .[#60758D].> Provenance : create
+OpenAILLMClient .[#60758D].> OpenAI : create / responses.parse
+OpenAI .[#60758D].> OpenAIAPI : HTTPS /v1/responses
+OpenAILLMClient .[#60758D].> GeneratedContent : text_format
+OpenAILLMClient .[#60758D].> LLMError : raise
+Entry .[#60758D].> CLI : main
+CLI .[#60758D].> InputLoader : load_news_input
+CLI .[#60758D].> ContextLoader : --check-input
+CLI .[#60758D].> TextSummarizerAgent : create / run
+CLI .[#60758D].> OpenAILLMClient : create
+CLI .[#60758D].> Settings : from_env
+CLI .[#60758D].> Writer : save_result
+CLI .[#60758D].> LLMError : catch
+ContextLoader .[#60758D].> SystemPrompt : read UTF-8
+ContextLoader .[#60758D].> StyleProfile : read UTF-8
+Fact .[#60758D].> SchemaHelpers : check_url
+Post .[#60758D].> SchemaHelpers : check_url
+VisualAsset .[#60758D].> SchemaHelpers : check_url
+ClaimSource .[#60758D].> SchemaTypes : type
+CollectedPosts .[#60758D].> Aliases : type
+ContextLoader .[#60758D].> Context : out
+ContextLoader .[#60758D].> NewsInput : in
+EvidenceProvider .[#60758D].> CollectedPosts : in
+EvidenceProvider .[#60758D].> EvidenceResult : out
+Fact .[#60758D].> SchemaTypes : type
+GeneratedContent .[#60758D].> SchemaTypes : type
+InputLoader .[#60758D].> NewsInput : in / out
+InputLoader .[#60758D].> PreparedNews : out
+NewsCollector .[#60758D].> Aliases : in
+NewsCollector .[#60758D].> CollectedPosts : out
+NewsCollector .[#60758D].> TrendSnapshot : in
+NewsInput .[#60758D].> SchemaTypes : type
+OpenAILLMClient .[#60758D].> Context : in
+OpenAILLMClient .[#60758D].> LLMReply : out
+Orchestrator .[#60758D].> Aliases : in
+Orchestrator .[#60758D].> CollectedPosts : in
+Orchestrator .[#60758D].> EvidenceResult : in
+Orchestrator .[#60758D].> HumanApproval : in
+Orchestrator .[#60758D].> PublishedXPost : out
+Orchestrator .[#60758D].> ReviewPackage : in / out
+Orchestrator .[#60758D].> TextSummaryResult : in
+Orchestrator .[#60758D].> TrendSnapshot : in
+Post .[#60758D].> SchemaTypes : type
+PostCreator .[#60758D].> HumanApproval : in
+PostCreator .[#60758D].> PublicationDraft : in
+PostCreator .[#60758D].> PublishedXPost : out
+Review .[#60758D].> HumanApproval : in
+Review .[#60758D].> PublicationDraft : in
+TextSummarizer .[#60758D].> CollectedPosts : in
+TextSummarizer .[#60758D].> SummarizerResult : out
+TextSummarizer .[#60758D].> TextSummaryResult : out
+TextSummarizerAgent .[#60758D].> NewsInput : in
+TextSummarizerAgent .[#60758D].> PreparedNews : in
+TextSummarizerAgent .[#60758D].> SummarizerResult : out
+TextSummaryResult .[#60758D].> Aliases : type
+TrendSnapshot .[#60758D].> Aliases : type
+Validation .[#60758D].> GeneratedContent : in
+Validation .[#60758D].> NewsInput : in
+VideoSummarizer .[#60758D].> CollectedPosts : in
+VideoSummarizer .[#60758D].> ShortVideo : out
+VisualAsset .[#60758D].> SchemaTypes : type
+VisualBeat .[#60758D].> SchemaTypes : type
+Writer .[#60758D].> SummarizerResult : in
+' Layout only: align the standalone and orchestration entry points.
+Entry -[hidden]right-> Pipeline
+CLI -[hidden]right-> Orchestrator
+legend bottom left
+READING GUIDE - one connected system, one node per class
+Teal solid arrow = stored association; blue dashed arrow = call/type dependency; purple hollow triangle = inheritance.
+in / out = parameter / return-type dependency; it is NOT a runtime data-flow arrow. Multiplicity labels belong to association targets.
+Orange stub = not implemented; orange partial = implemented subset. Blue implemented = available code, not proof of full workflow completion.
+Control code is implemented; collection, research, video and publishing are stubs. News Brief and Social Post Text are unimplemented.
+Green = shared contracts; lavender = Pydantic models; blue = implementation; gray = modules / aliases / external types. TypedDict describes JSON dictionaries.
+Dataclasses carry data, not Pydantic validation. NotRequired is an optional key. Frozen is not deep immutability. Contract forbids extra fields.
+No composition/aggregation is asserted: references and constructor injection do not establish exclusive ownership or coupled object lifetimes.
+self/cls omitted; * preserves keyword-only arguments. Class-scoped operations are underlined. Missing return annotations stay absent.
+All explicit methods/fields retained; inherited/generated methods and routine standard-library helpers are not expanded. Source strings are not object links.
+X/Gemini/video API clients do not exist in current code; only the actual OpenAI integration is connected. Credentials are not included.
+endlegend
+@enduml

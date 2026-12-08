@@ -1,0 +1,2370 @@
+{
+  "files": {
+    "ai_power_social_news_platform/__init__.py": "80dc7edb0024859ed9b21cc4c4be69e157b963cdabe0a509643fe68cda98d2e1",
+    "ai_power_social_news_platform/__main__.py": "d67b1a7506768e75871a2833c84a96e4bb39e7e52ed286e3a500204d91db9ccc",
+    "ai_power_social_news_platform/config.py": "e2924ec40d476dc4e2c8123ff24525b12c5cdea0fa13832af45fbf2a104205a4",
+    "ai_power_social_news_platform/contracts.py": "ec2b8688952d99d2fde5749e5c3ec75353ac99fd3cf316775eeadab634ca379b",
+    "ai_power_social_news_platform/evidence_provider/__init__.py": "1d8f8034cbbdf8a15ac905441897a68d1fbe63311c7005844292aff9b40b1842",
+    "ai_power_social_news_platform/evidence_provider/agent.py": "c031fd1520e27225c3a8b4d6ba228350e036c36600fcda6235e99fab5ca54359",
+    "ai_power_social_news_platform/news_collector/__init__.py": "7744bcc8ab4beb53d6fd48f86aedae4d05d116f1679637d191d823476556360c",
+    "ai_power_social_news_platform/news_collector/agent.py": "db7ee6f6ebf98435b70d6adcee54833030136ad0b0eda31a19cfbe5ed29f41bc",
+    "ai_power_social_news_platform/orchestrator.py": "f7d168e53f2daee6fb5713c94af9dd772926d1168187a5b23d065ff901dd6401",
+    "ai_power_social_news_platform/pipeline.py": "6a58dc734709b4a38ab9a0984b9c7fee8ca4acafa8976cac5eeb06828dde0044",
+    "ai_power_social_news_platform/post_creator/__init__.py": "50e21f8dee1fc3f127db3682043b67ced76d1fc38b1141e6a300f0c45845190e",
+    "ai_power_social_news_platform/post_creator/agent.py": "8bf1c2941c5b310a55f9df659b0e5488c59dafa70e58ab21975fceca387eac65",
+    "ai_power_social_news_platform/review.py": "6982fc3ddb132c3b9d685100075c4f3ed38c91d8e05b314e3dd59af25f76752a",
+    "ai_power_social_news_platform/text_summarizer/__init__.py": "fd9ef40cd0c06a889d9d336a32469f4064f84f1aea3e8a7722e1e93e9682bf27",
+    "ai_power_social_news_platform/text_summarizer/adapter.py": "8f6c166f6ffef132b67913c33b39075b7e25e348b680a8a2a3ad3bbce8369eb8",
+    "ai_power_social_news_platform/text_summarizer/agent.py": "ee29513cd5d3c14ffc87018d1a35c95f67c666b2893f0475ac31c5cc42fd9713",
+    "ai_power_social_news_platform/text_summarizer/context_loader.py": "935ef54e7577b7d74f584a93f99b79ec4015793cdaaf98db61c950aa31fa3074",
+    "ai_power_social_news_platform/text_summarizer/input_loader.py": "c0eb5c1c987c17c8b69c3824d19e21d5562fea7d635ce997db56b69fe1889a96",
+    "ai_power_social_news_platform/text_summarizer/llm_client.py": "c712719ab5aa3a8330404387042c6fe8416f20033c4bc71ca9325b00db908c72",
+    "ai_power_social_news_platform/text_summarizer/output_writer.py": "13420789c63e5c615cc6e46ca0816809cd1a92ea501c008ce4b9cea5201d068f",
+    "ai_power_social_news_platform/text_summarizer/schemas.py": "08861f9548023a8217d62701e85e3ce94e4796cdc84a90cc0921ffff18077596",
+    "ai_power_social_news_platform/video_summarizer/__init__.py": "9336350a61ed5f88ee755f4a6796964a02f44b54becb5411be1c1315a71030ef",
+    "ai_power_social_news_platform/video_summarizer/agent.py": "4053fcbf720184d1da11864e6fa8c09af8da4f2bdac7eb34fbefb84543a7283f",
+    "main.py": "3f4fc36ecd99c1e7cc8c919d1e2bdc7c76f40157ad62e063317493d390f4fa68"
+  },
+  "classes": {
+    "Settings": {
+      "file": "ai_power_social_news_platform/config.py",
+      "line": 9,
+      "bases": [],
+      "kind": "frozen dataclass",
+      "fields": {
+        "api_key": {
+          "type": "str",
+          "line": 10
+        },
+        "model": {
+          "type": "str",
+          "line": 11
+        }
+      },
+      "methods": {
+        "__post_init__": {
+          "signature": "__post_init__() : None",
+          "line": 13,
+          "stub": false,
+          "classmethod": false
+        },
+        "from_env": {
+          "signature": "from_env(env_file: str | Path | None = None) : Settings",
+          "line": 20,
+          "stub": false,
+          "classmethod": true
+        }
+      }
+    },
+    "CollectedPosts": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 16,
+      "bases": [
+        "TypedDict"
+      ],
+      "kind": "TypedDict",
+      "fields": {
+        "data": {
+          "type": "list[JSONRecord]",
+          "line": 19
+        },
+        "includes": {
+          "type": "NotRequired[JSONRecord]",
+          "line": 20
+        },
+        "meta": {
+          "type": "NotRequired[JSONRecord]",
+          "line": 21
+        }
+      },
+      "methods": {}
+    },
+    "TrendSnapshot": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 25,
+      "bases": [],
+      "kind": "frozen dataclass",
+      "fields": {
+        "observed_at": {
+          "type": "datetime",
+          "line": 28
+        },
+        "trends": {
+          "type": "XTrendsJSON",
+          "line": 29
+        }
+      },
+      "methods": {}
+    },
+    "VerifiedClaim": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 32,
+      "bases": [
+        "TypedDict"
+      ],
+      "kind": "TypedDict",
+      "fields": {
+        "id": {
+          "type": "str",
+          "line": 33
+        },
+        "text": {
+          "type": "str",
+          "line": 34
+        },
+        "evidence_ids": {
+          "type": "list[str]",
+          "line": 35
+        },
+        "post_ids": {
+          "type": "NotRequired[list[str]]",
+          "line": 36
+        }
+      },
+      "methods": {}
+    },
+    "SupportingEvidence": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 39,
+      "bases": [
+        "TypedDict"
+      ],
+      "kind": "TypedDict",
+      "fields": {
+        "id": {
+          "type": "str",
+          "line": 40
+        },
+        "url": {
+          "type": "str",
+          "line": 41
+        },
+        "excerpt": {
+          "type": "NotRequired[str]",
+          "line": 42
+        }
+      },
+      "methods": {}
+    },
+    "OriginalSource": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 45,
+      "bases": [
+        "TypedDict"
+      ],
+      "kind": "TypedDict",
+      "fields": {
+        "url": {
+          "type": "str",
+          "line": 46
+        },
+        "publisher": {
+          "type": "NotRequired[str]",
+          "line": 47
+        },
+        "published_at": {
+          "type": "NotRequired[str]",
+          "line": 48
+        },
+        "earliest_traceable": {
+          "type": "NotRequired[bool]",
+          "line": 49
+        }
+      },
+      "methods": {}
+    },
+    "EvidenceResult": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 53,
+      "bases": [],
+      "kind": "dataclass",
+      "fields": {
+        "verified_claims": {
+          "type": "list[VerifiedClaim]",
+          "line": 56
+        },
+        "supporting_evidence": {
+          "type": "list[SupportingEvidence]",
+          "line": 57
+        },
+        "original_sources": {
+          "type": "list[OriginalSource]",
+          "line": 58
+        }
+      },
+      "methods": {}
+    },
+    "TextSummaryResult": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 62,
+      "bases": [],
+      "kind": "dataclass",
+      "fields": {
+        "voiceover_script": {
+          "type": "str",
+          "line": 65
+        },
+        "news_brief": {
+          "type": "str | None",
+          "line": 66,
+          "default": "None"
+        },
+        "social_post_text": {
+          "type": "str | None",
+          "line": 67,
+          "default": "None"
+        },
+        "voiceover_details": {
+          "type": "JSONRecord",
+          "line": 69
+        }
+      },
+      "methods": {}
+    },
+    "ShortVideo": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 73,
+      "bases": [],
+      "kind": "frozen dataclass",
+      "fields": {
+        "file_path": {
+          "type": "str",
+          "line": 76
+        }
+      },
+      "methods": {}
+    },
+    "PublicationDraft": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 80,
+      "bases": [],
+      "kind": "frozen dataclass",
+      "fields": {
+        "social_post_text": {
+          "type": "str",
+          "line": 83
+        },
+        "short_video": {
+          "type": "ShortVideo",
+          "line": 84
+        },
+        "original_source_links": {
+          "type": "tuple[str, ...]",
+          "line": 85
+        },
+        "supporting_evidence_links": {
+          "type": "tuple[str, ...]",
+          "line": 86,
+          "default": "()"
+        }
+      },
+      "methods": {}
+    },
+    "ReviewPackage": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 90,
+      "bases": [],
+      "kind": "dataclass",
+      "fields": {
+        "draft": {
+          "type": "PublicationDraft",
+          "line": 93
+        },
+        "text": {
+          "type": "TextSummaryResult",
+          "line": 94
+        },
+        "evidence": {
+          "type": "EvidenceResult",
+          "line": 95
+        }
+      },
+      "methods": {}
+    },
+    "HumanApproval": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 99,
+      "bases": [],
+      "kind": "frozen dataclass",
+      "fields": {
+        "approved": {
+          "type": "bool",
+          "line": 106
+        },
+        "reviewed_draft": {
+          "type": "PublicationDraft",
+          "line": 107
+        },
+        "reviewer": {
+          "type": "str",
+          "line": 108
+        }
+      },
+      "methods": {}
+    },
+    "PublishedXPost": {
+      "file": "ai_power_social_news_platform/contracts.py",
+      "line": 112,
+      "bases": [],
+      "kind": "frozen dataclass",
+      "fields": {
+        "post_id": {
+          "type": "str",
+          "line": 115
+        },
+        "post_url": {
+          "type": "str",
+          "line": 116
+        },
+        "source_reply_ids": {
+          "type": "tuple[str, ...]",
+          "line": 117,
+          "default": "()"
+        }
+      },
+      "methods": {}
+    },
+    "EvidenceProvider": {
+      "file": "ai_power_social_news_platform/evidence_provider/agent.py",
+      "line": 6,
+      "bases": [],
+      "kind": "class",
+      "fields": {},
+      "methods": {
+        "run": {
+          "signature": "run(collected_posts: CollectedPosts) : EvidenceResult",
+          "line": 15,
+          "stub": true,
+          "classmethod": false
+        }
+      }
+    },
+    "NewsCollector": {
+      "file": "ai_power_social_news_platform/news_collector/agent.py",
+      "line": 9,
+      "bases": [],
+      "kind": "class",
+      "fields": {},
+      "methods": {
+        "run": {
+          "signature": "run(trends: XTrendsJSON, *, observed_at: datetime, history: Sequence[TrendSnapshot] = ()) : CollectedPosts",
+          "line": 18,
+          "stub": true,
+          "classmethod": false
+        }
+      }
+    },
+    "Orchestrator": {
+      "file": "ai_power_social_news_platform/orchestrator.py",
+      "line": 32,
+      "bases": [],
+      "kind": "class",
+      "fields": {
+        "news_collector": {
+          "type": "NewsCollector",
+          "line": 45,
+          "inferred_from_constructor": true
+        },
+        "evidence_provider": {
+          "type": "EvidenceProvider",
+          "line": 46,
+          "inferred_from_constructor": true
+        },
+        "text_summarizer": {
+          "type": "TextSummarizer",
+          "line": 47,
+          "inferred_from_constructor": true
+        },
+        "video_summarizer": {
+          "type": "VideoSummarizer",
+          "line": 48,
+          "inferred_from_constructor": true
+        },
+        "post_creator": {
+          "type": "PostCreator",
+          "line": 49,
+          "inferred_from_constructor": true
+        }
+      },
+      "methods": {
+        "__init__": {
+          "signature": "__init__(news_collector: NewsCollector, evidence_provider: EvidenceProvider, text_summarizer: TextSummarizer, video_summarizer: VideoSummarizer, post_creator: PostCreator) : None",
+          "line": 40,
+          "stub": false,
+          "classmethod": false
+        },
+        "run_to_review": {
+          "signature": "run_to_review(trends: XTrendsJSON, *, observed_at: datetime, topic: str, as_of: str, history: Sequence[TrendSnapshot] = (), asset_root: Path | None = None) : ReviewPackage",
+          "line": 51,
+          "stub": false,
+          "classmethod": false
+        },
+        "run_from_posts": {
+          "signature": "run_from_posts(collected_posts: CollectedPosts, *, topic: str, as_of: str, asset_root: Path | None = None) : ReviewPackage",
+          "line": 61,
+          "stub": false,
+          "classmethod": false
+        },
+        "prepare_review": {
+          "signature": "prepare_review(collected_posts: CollectedPosts, *, text: TextSummaryResult, evidence: EvidenceResult) : ReviewPackage",
+          "line": 80,
+          "stub": true,
+          "classmethod": false
+        },
+        "publish": {
+          "signature": "publish(review: ReviewPackage, approval: HumanApproval) : PublishedXPost",
+          "line": 98,
+          "stub": false,
+          "classmethod": false
+        }
+      }
+    },
+    "PostCreator": {
+      "file": "ai_power_social_news_platform/post_creator/agent.py",
+      "line": 7,
+      "bases": [],
+      "kind": "class",
+      "fields": {},
+      "methods": {
+        "run": {
+          "signature": "run(draft: PublicationDraft, approval: HumanApproval) : PublishedXPost",
+          "line": 14,
+          "stub": true,
+          "classmethod": false
+        }
+      }
+    },
+    "TextSummarizer": {
+      "file": "ai_power_social_news_platform/text_summarizer/adapter.py",
+      "line": 11,
+      "bases": [],
+      "kind": "class",
+      "fields": {
+        "voiceover_agent": {
+          "type": "TextSummarizerAgent",
+          "line": 15,
+          "inferred_from_constructor": true
+        }
+      },
+      "methods": {
+        "__init__": {
+          "signature": "__init__(voiceover_agent: TextSummarizerAgent) : None",
+          "line": 14,
+          "stub": false,
+          "classmethod": false
+        },
+        "generate_voiceover": {
+          "signature": "generate_voiceover(collected_posts: CollectedPosts, *, topic: str, as_of: str, asset_root: Path | None = None) : SummarizerResult",
+          "line": 17,
+          "stub": false,
+          "classmethod": false
+        },
+        "generate_news_brief": {
+          "signature": "generate_news_brief(collected_posts: CollectedPosts, *, topic: str, as_of: str) : str",
+          "line": 25,
+          "stub": true,
+          "classmethod": false
+        },
+        "generate_social_post_text": {
+          "signature": "generate_social_post_text(collected_posts: CollectedPosts, *, topic: str, as_of: str) : str",
+          "line": 30,
+          "stub": true,
+          "classmethod": false
+        },
+        "run": {
+          "signature": "run(collected_posts: CollectedPosts, *, topic: str, as_of: str, asset_root: Path | None = None) : TextSummaryResult",
+          "line": 35,
+          "stub": false,
+          "classmethod": false
+        }
+      }
+    },
+    "TextSummarizerAgent": {
+      "file": "ai_power_social_news_platform/text_summarizer/agent.py",
+      "line": 33,
+      "bases": [],
+      "kind": "class",
+      "fields": {
+        "llm_client": {
+          "type": "OpenAILLMClient",
+          "line": 35,
+          "inferred_from_constructor": true
+        },
+        "context_root": {
+          "type": "Path | None",
+          "line": 36,
+          "inferred_from_constructor": true
+        }
+      },
+      "methods": {
+        "__init__": {
+          "signature": "__init__(llm_client: OpenAILLMClient, *, context_root: Path | None = None)",
+          "line": 34,
+          "stub": false,
+          "classmethod": false
+        },
+        "run": {
+          "signature": "run(news_input: NewsInput | dict | PreparedNews) : SummarizerResult",
+          "line": 38,
+          "stub": false,
+          "classmethod": false
+        }
+      }
+    },
+    "Context": {
+      "file": "ai_power_social_news_platform/text_summarizer/context_loader.py",
+      "line": 31,
+      "bases": [],
+      "kind": "frozen dataclass",
+      "fields": {
+        "messages": {
+          "type": "list[dict[str, str]]",
+          "line": 32
+        },
+        "hashes": {
+          "type": "dict[str, str]",
+          "line": 33
+        }
+      },
+      "methods": {}
+    },
+    "LLMError": {
+      "file": "ai_power_social_news_platform/text_summarizer/llm_client.py",
+      "line": 13,
+      "bases": [
+        "RuntimeError"
+      ],
+      "kind": "class",
+      "fields": {},
+      "methods": {}
+    },
+    "LLMReply": {
+      "file": "ai_power_social_news_platform/text_summarizer/llm_client.py",
+      "line": 18,
+      "bases": [],
+      "kind": "frozen dataclass",
+      "fields": {
+        "content": {
+          "type": "GeneratedContent",
+          "line": 19
+        },
+        "model": {
+          "type": "str",
+          "line": 20
+        },
+        "response_id": {
+          "type": "str",
+          "line": 21
+        }
+      },
+      "methods": {}
+    },
+    "OpenAILLMClient": {
+      "file": "ai_power_social_news_platform/text_summarizer/llm_client.py",
+      "line": 24,
+      "bases": [],
+      "kind": "class",
+      "fields": {
+        "settings": {
+          "type": "Settings",
+          "line": 26,
+          "inferred_from_constructor": true
+        }
+      },
+      "methods": {
+        "__init__": {
+          "signature": "__init__(settings: Settings)",
+          "line": 25,
+          "stub": false,
+          "classmethod": false
+        },
+        "generate": {
+          "signature": "generate(context: Context) : LLMReply",
+          "line": 28,
+          "stub": false,
+          "classmethod": false
+        }
+      }
+    },
+    "Contract": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 10,
+      "bases": [
+        "BaseModel"
+      ],
+      "kind": "class",
+      "fields": {},
+      "methods": {}
+    },
+    "Fact": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 25,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "id": {
+          "type": "Identifier",
+          "line": 26
+        },
+        "text": {
+          "type": "Text",
+          "line": 27
+        },
+        "source_urls": {
+          "type": "list[str]",
+          "line": 28
+        }
+      },
+      "methods": {
+        "valid_urls": {
+          "signature": "valid_urls(values: list[str]) : list[str]",
+          "line": 32,
+          "stub": false,
+          "classmethod": true
+        }
+      }
+    },
+    "Post": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 36,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "id": {
+          "type": "Identifier",
+          "line": 37
+        },
+        "text": {
+          "type": "Text",
+          "line": 38
+        },
+        "original_id": {
+          "type": "str | None",
+          "line": 39,
+          "default": "None"
+        },
+        "author": {
+          "type": "str | None",
+          "line": 40,
+          "default": "None"
+        },
+        "created_at": {
+          "type": "str | None",
+          "line": 41,
+          "default": "None"
+        },
+        "lang": {
+          "type": "str | None",
+          "line": 42,
+          "default": "None"
+        },
+        "source_url": {
+          "type": "str | None",
+          "line": 43,
+          "default": "None"
+        },
+        "url_origin": {
+          "type": "Literal['provided', 'constructed', 'missing']",
+          "line": 44,
+          "default": "'missing'"
+        },
+        "metadata": {
+          "type": "dict[str, JsonValue]",
+          "line": 45
+        }
+      },
+      "methods": {
+        "valid_url": {
+          "signature": "valid_url(value: str | None) : str | None",
+          "line": 49,
+          "stub": false,
+          "classmethod": true
+        }
+      }
+    },
+    "VisualAsset": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 53,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "id": {
+          "type": "Identifier",
+          "line": 54
+        },
+        "kind": {
+          "type": "Literal['image', 'video', 'source']",
+          "line": 55
+        },
+        "source_refs": {
+          "type": "list[Identifier]",
+          "line": 56
+        },
+        "local_path": {
+          "type": "str | None",
+          "line": 57,
+          "default": "None"
+        },
+        "url": {
+          "type": "str | None",
+          "line": 58,
+          "default": "None"
+        },
+        "description": {
+          "type": "str | None",
+          "line": 59,
+          "default": "None"
+        },
+        "availability": {
+          "type": "Literal['available', 'missing', 'unverified']",
+          "line": 60,
+          "default": "'unverified'"
+        }
+      },
+      "methods": {
+        "valid_url": {
+          "signature": "valid_url(value: str | None) : str | None",
+          "line": 64,
+          "stub": false,
+          "classmethod": true
+        }
+      }
+    },
+    "NewsInput": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 68,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "topic": {
+          "type": "Text",
+          "line": 69
+        },
+        "as_of": {
+          "type": "str",
+          "line": 70
+        },
+        "facts": {
+          "type": "list[Fact]",
+          "line": 71
+        },
+        "posts": {
+          "type": "list[Post]",
+          "line": 72
+        },
+        "visual_assets": {
+          "type": "list[VisualAsset]",
+          "line": 73
+        },
+        "source_notes": {
+          "type": "list[str]",
+          "line": 74
+        }
+      },
+      "methods": {
+        "valid_as_of": {
+          "signature": "valid_as_of(value: str) : str",
+          "line": 78,
+          "stub": false,
+          "classmethod": true
+        },
+        "valid_news": {
+          "signature": "valid_news() : NewsInput",
+          "line": 88,
+          "stub": false,
+          "classmethod": false
+        }
+      }
+    },
+    "SourceRecord": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 104,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "raw_pointer": {
+          "type": "str",
+          "line": 105
+        },
+        "original_id": {
+          "type": "str | None",
+          "line": 106,
+          "default": "None"
+        },
+        "urls": {
+          "type": "list[str]",
+          "line": 107
+        }
+      },
+      "methods": {}
+    },
+    "Provenance": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 110,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "input_sha256": {
+          "type": "str",
+          "line": 111
+        },
+        "raw_input": {
+          "type": "dict[str, JsonValue]",
+          "line": 112
+        },
+        "source_index": {
+          "type": "dict[str, SourceRecord]",
+          "line": 113
+        },
+        "input_file": {
+          "type": "str | None",
+          "line": 114,
+          "default": "None"
+        },
+        "file_sha256": {
+          "type": "str | None",
+          "line": 115,
+          "default": "None"
+        }
+      },
+      "methods": {}
+    },
+    "PreparedNews": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 118,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "news": {
+          "type": "NewsInput",
+          "line": 119
+        },
+        "provenance": {
+          "type": "Provenance",
+          "line": 120
+        }
+      },
+      "methods": {}
+    },
+    "ClaimSource": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 123,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "claim": {
+          "type": "Text",
+          "line": 124
+        },
+        "source_refs": {
+          "type": "list[Text]",
+          "line": 125
+        }
+      },
+      "methods": {}
+    },
+    "VisualBeat": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 128,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "spoken_text": {
+          "type": "Text",
+          "line": 129
+        },
+        "suggestion": {
+          "type": "Text",
+          "line": 130
+        },
+        "source_refs": {
+          "type": "list[Text]",
+          "line": 131
+        }
+      },
+      "methods": {}
+    },
+    "GeneratedContent": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 134,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "story_angle": {
+          "type": "Text",
+          "line": 135
+        },
+        "voiceover_script": {
+          "type": "Text",
+          "line": 136
+        },
+        "claim_source_map": {
+          "type": "list[ClaimSource]",
+          "line": 137
+        },
+        "visual_plan": {
+          "type": "list[VisualBeat]",
+          "line": 138
+        }
+      },
+      "methods": {}
+    },
+    "RunMetadata": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 141,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "model": {
+          "type": "str",
+          "line": 142
+        },
+        "response_id": {
+          "type": "str",
+          "line": 143
+        },
+        "generated_at": {
+          "type": "datetime",
+          "line": 144
+        },
+        "context_sha256": {
+          "type": "dict[str, str]",
+          "line": 145
+        },
+        "word_count": {
+          "type": "int",
+          "line": 146
+        },
+        "word_count_in_target": {
+          "type": "bool",
+          "line": 147
+        },
+        "audio_duration_verified": {
+          "type": "bool",
+          "line": 149,
+          "default": "False"
+        },
+        "requires_human_review": {
+          "type": "bool",
+          "line": 150,
+          "default": "True"
+        }
+      },
+      "methods": {}
+    },
+    "SummarizerResult": {
+      "file": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "line": 153,
+      "bases": [
+        "Contract"
+      ],
+      "kind": "Pydantic",
+      "fields": {
+        "content": {
+          "type": "GeneratedContent",
+          "line": 154
+        },
+        "input": {
+          "type": "NewsInput",
+          "line": 155
+        },
+        "provenance": {
+          "type": "Provenance",
+          "line": 156
+        },
+        "metadata": {
+          "type": "RunMetadata",
+          "line": 157
+        }
+      },
+      "methods": {}
+    },
+    "VideoSummarizer": {
+      "file": "ai_power_social_news_platform/video_summarizer/agent.py",
+      "line": 6,
+      "bases": [],
+      "kind": "class",
+      "fields": {},
+      "methods": {
+        "run": {
+          "signature": "run(voiceover_script: str, collected_posts: CollectedPosts) : ShortVideo",
+          "line": 14,
+          "stub": true,
+          "classmethod": false
+        }
+      }
+    }
+  },
+  "functions": {
+    "ai_power_social_news_platform/__main__.py:main": {
+      "line": 14,
+      "signature": "main(argv: list[str] | None = None) : int"
+    },
+    "ai_power_social_news_platform/review.py:require_approval": {
+      "line": 6,
+      "signature": "require_approval(draft: PublicationDraft, approval: HumanApproval) : None"
+    },
+    "ai_power_social_news_platform/text_summarizer/agent.py:validate_content": {
+      "line": 13,
+      "signature": "validate_content(content: GeneratedContent, news: NewsInput) : None"
+    },
+    "ai_power_social_news_platform/text_summarizer/context_loader.py:build_context": {
+      "line": 36,
+      "signature": "build_context(news: NewsInput, root: Path | None = None) : Context"
+    },
+    "ai_power_social_news_platform/text_summarizer/input_loader.py:json_snapshot": {
+      "line": 10,
+      "signature": "json_snapshot(value: dict) : tuple[dict, str]"
+    },
+    "ai_power_social_news_platform/text_summarizer/input_loader.py:prepare_news": {
+      "line": 15,
+      "signature": "prepare_news(payload: NewsInput | dict, *, topic: str | None = None, as_of: str | None = None, asset_root: Path | None = None) : PreparedNews"
+    },
+    "ai_power_social_news_platform/text_summarizer/input_loader.py:_adapt_posts": {
+      "line": 54,
+      "signature": "_adapt_posts(raw: dict, topic: str | None, as_of: str | None) : tuple[NewsInput, dict]"
+    },
+    "ai_power_social_news_platform/text_summarizer/input_loader.py:load_news_input": {
+      "line": 134,
+      "signature": "load_news_input(path: str | Path, *, topic: str | None = None, as_of: str | None = None, asset_root: str | Path | None = None) : PreparedNews"
+    },
+    "ai_power_social_news_platform/text_summarizer/output_writer.py:_cell": {
+      "line": 8,
+      "signature": "_cell(value: str) : str"
+    },
+    "ai_power_social_news_platform/text_summarizer/output_writer.py:render_markdown": {
+      "line": 12,
+      "signature": "render_markdown(result: SummarizerResult) : str"
+    },
+    "ai_power_social_news_platform/text_summarizer/output_writer.py:save_result": {
+      "line": 29,
+      "signature": "save_result(result: SummarizerResult, output_dir: str | Path) : Path"
+    },
+    "ai_power_social_news_platform/text_summarizer/schemas.py:check_url": {
+      "line": 18,
+      "signature": "check_url(value: str) : str"
+    }
+  },
+  "imports": {
+    "ai_power_social_news_platform/__init__.py": [],
+    "ai_power_social_news_platform/__main__.py": [
+      {
+        "line": 3,
+        "statement": "import argparse"
+      },
+      {
+        "line": 4,
+        "statement": "import sys"
+      },
+      {
+        "line": 5,
+        "statement": "from datetime import datetime, timezone"
+      },
+      {
+        "line": 6,
+        "statement": "from pathlib import Path"
+      },
+      {
+        "line": 7,
+        "statement": "from uuid import uuid4"
+      },
+      {
+        "line": 9,
+        "statement": "from .config import Settings"
+      },
+      {
+        "line": 10,
+        "statement": "from .text_summarizer import LLMError, OpenAILLMClient, TextSummarizerAgent, load_news_input, save_result"
+      },
+      {
+        "line": 11,
+        "statement": "from .text_summarizer.context_loader import build_context"
+      }
+    ],
+    "ai_power_social_news_platform/config.py": [
+      {
+        "line": 3,
+        "statement": "import os"
+      },
+      {
+        "line": 4,
+        "statement": "from dataclasses import dataclass, field"
+      },
+      {
+        "line": 5,
+        "statement": "from pathlib import Path"
+      }
+    ],
+    "ai_power_social_news_platform/contracts.py": [
+      {
+        "line": 7,
+        "statement": "from dataclasses import dataclass, field"
+      },
+      {
+        "line": 8,
+        "statement": "from datetime import datetime"
+      },
+      {
+        "line": 9,
+        "statement": "from typing import Any, NotRequired, TypeAlias, TypedDict"
+      }
+    ],
+    "ai_power_social_news_platform/evidence_provider/__init__.py": [
+      {
+        "line": 3,
+        "statement": "from .agent import EvidenceProvider"
+      }
+    ],
+    "ai_power_social_news_platform/evidence_provider/agent.py": [
+      {
+        "line": 3,
+        "statement": "from ..contracts import CollectedPosts, EvidenceResult"
+      }
+    ],
+    "ai_power_social_news_platform/news_collector/__init__.py": [
+      {
+        "line": 3,
+        "statement": "from .agent import NewsCollector"
+      }
+    ],
+    "ai_power_social_news_platform/news_collector/agent.py": [
+      {
+        "line": 3,
+        "statement": "from collections.abc import Sequence"
+      },
+      {
+        "line": 4,
+        "statement": "from datetime import datetime"
+      },
+      {
+        "line": 6,
+        "statement": "from ..contracts import CollectedPosts, TrendSnapshot, XTrendsJSON"
+      }
+    ],
+    "ai_power_social_news_platform/orchestrator.py": [
+      {
+        "line": 15,
+        "statement": "from collections.abc import Sequence"
+      },
+      {
+        "line": 16,
+        "statement": "from copy import deepcopy"
+      },
+      {
+        "line": 17,
+        "statement": "from datetime import datetime"
+      },
+      {
+        "line": 18,
+        "statement": "from pathlib import Path"
+      },
+      {
+        "line": 20,
+        "statement": "from .contracts import CollectedPosts, EvidenceResult, HumanApproval, PublicationDraft, PublishedXPost, ReviewPackage, TextSummaryResult, TrendSnapshot, XTrendsJSON"
+      },
+      {
+        "line": 24,
+        "statement": "from .evidence_provider import EvidenceProvider"
+      },
+      {
+        "line": 25,
+        "statement": "from .news_collector import NewsCollector"
+      },
+      {
+        "line": 26,
+        "statement": "from .post_creator import PostCreator"
+      },
+      {
+        "line": 27,
+        "statement": "from .review import require_approval"
+      },
+      {
+        "line": 28,
+        "statement": "from .text_summarizer.adapter import TextSummarizer"
+      },
+      {
+        "line": 29,
+        "statement": "from .video_summarizer import VideoSummarizer"
+      }
+    ],
+    "ai_power_social_news_platform/pipeline.py": [
+      {
+        "line": 3,
+        "statement": "from .orchestrator import Orchestrator"
+      }
+    ],
+    "ai_power_social_news_platform/post_creator/__init__.py": [
+      {
+        "line": 3,
+        "statement": "from .agent import PostCreator"
+      }
+    ],
+    "ai_power_social_news_platform/post_creator/agent.py": [
+      {
+        "line": 3,
+        "statement": "from ..contracts import HumanApproval, PublicationDraft, PublishedXPost"
+      },
+      {
+        "line": 4,
+        "statement": "from ..review import require_approval"
+      }
+    ],
+    "ai_power_social_news_platform/review.py": [
+      {
+        "line": 3,
+        "statement": "from .contracts import HumanApproval, PublicationDraft"
+      }
+    ],
+    "ai_power_social_news_platform/text_summarizer/__init__.py": [
+      {
+        "line": 3,
+        "statement": "from .agent import TextSummarizerAgent"
+      },
+      {
+        "line": 4,
+        "statement": "from .input_loader import load_news_input, prepare_news"
+      },
+      {
+        "line": 5,
+        "statement": "from .llm_client import LLMError, OpenAILLMClient"
+      },
+      {
+        "line": 6,
+        "statement": "from .output_writer import save_result"
+      },
+      {
+        "line": 7,
+        "statement": "from .schemas import GeneratedContent, NewsInput, PreparedNews, SummarizerResult"
+      }
+    ],
+    "ai_power_social_news_platform/text_summarizer/adapter.py": [
+      {
+        "line": 3,
+        "statement": "from pathlib import Path"
+      },
+      {
+        "line": 5,
+        "statement": "from ..contracts import CollectedPosts, TextSummaryResult"
+      },
+      {
+        "line": 6,
+        "statement": "from .agent import TextSummarizerAgent"
+      },
+      {
+        "line": 7,
+        "statement": "from .input_loader import prepare_news"
+      },
+      {
+        "line": 8,
+        "statement": "from .schemas import SummarizerResult"
+      }
+    ],
+    "ai_power_social_news_platform/text_summarizer/agent.py": [
+      {
+        "line": 3,
+        "statement": "import re"
+      },
+      {
+        "line": 4,
+        "statement": "from datetime import datetime, timezone"
+      },
+      {
+        "line": 5,
+        "statement": "from pathlib import Path"
+      },
+      {
+        "line": 7,
+        "statement": "from .context_loader import build_context"
+      },
+      {
+        "line": 8,
+        "statement": "from .input_loader import prepare_news"
+      },
+      {
+        "line": 9,
+        "statement": "from .llm_client import OpenAILLMClient"
+      },
+      {
+        "line": 10,
+        "statement": "from .schemas import GeneratedContent, NewsInput, PreparedNews, RunMetadata, SummarizerResult"
+      }
+    ],
+    "ai_power_social_news_platform/text_summarizer/context_loader.py": [
+      {
+        "line": 3,
+        "statement": "import hashlib"
+      },
+      {
+        "line": 4,
+        "statement": "import json"
+      },
+      {
+        "line": 5,
+        "statement": "from dataclasses import dataclass"
+      },
+      {
+        "line": 6,
+        "statement": "from pathlib import Path"
+      },
+      {
+        "line": 8,
+        "statement": "from .schemas import NewsInput"
+      }
+    ],
+    "ai_power_social_news_platform/text_summarizer/input_loader.py": [
+      {
+        "line": 3,
+        "statement": "import hashlib"
+      },
+      {
+        "line": 4,
+        "statement": "import json"
+      },
+      {
+        "line": 5,
+        "statement": "from pathlib import Path"
+      },
+      {
+        "line": 7,
+        "statement": "from .schemas import NewsInput, PreparedNews, Provenance, SourceRecord"
+      }
+    ],
+    "ai_power_social_news_platform/text_summarizer/llm_client.py": [
+      {
+        "line": 3,
+        "statement": "from dataclasses import dataclass"
+      },
+      {
+        "line": 5,
+        "statement": "from openai import APIError, OpenAI"
+      },
+      {
+        "line": 6,
+        "statement": "from pydantic import ValidationError"
+      },
+      {
+        "line": 8,
+        "statement": "from ..config import Settings"
+      },
+      {
+        "line": 9,
+        "statement": "from .context_loader import Context"
+      },
+      {
+        "line": 10,
+        "statement": "from .schemas import GeneratedContent"
+      }
+    ],
+    "ai_power_social_news_platform/text_summarizer/output_writer.py": [
+      {
+        "line": 3,
+        "statement": "from pathlib import Path"
+      },
+      {
+        "line": 5,
+        "statement": "from .schemas import SummarizerResult"
+      }
+    ],
+    "ai_power_social_news_platform/text_summarizer/schemas.py": [
+      {
+        "line": 3,
+        "statement": "from datetime import date, datetime"
+      },
+      {
+        "line": 4,
+        "statement": "from typing import Annotated, Literal"
+      },
+      {
+        "line": 5,
+        "statement": "from urllib.parse import urlsplit"
+      },
+      {
+        "line": 7,
+        "statement": "from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator"
+      }
+    ],
+    "ai_power_social_news_platform/video_summarizer/__init__.py": [
+      {
+        "line": 3,
+        "statement": "from .agent import VideoSummarizer"
+      }
+    ],
+    "ai_power_social_news_platform/video_summarizer/agent.py": [
+      {
+        "line": 3,
+        "statement": "from ..contracts import CollectedPosts, ShortVideo"
+      }
+    ],
+    "main.py": [
+      {
+        "line": 3,
+        "statement": "from ai_power_social_news_platform.__main__ import main"
+      }
+    ]
+  },
+  "relations": [
+    {
+      "source": "EvidenceResult",
+      "target": "VerifiedClaim",
+      "kind": "association",
+      "label": "verified_claims",
+      "evidence": "ai_power_social_news_platform/contracts.py:56",
+      "multiplicity": "0..*"
+    },
+    {
+      "source": "EvidenceResult",
+      "target": "SupportingEvidence",
+      "kind": "association",
+      "label": "supporting_evidence",
+      "evidence": "ai_power_social_news_platform/contracts.py:57",
+      "multiplicity": "0..*"
+    },
+    {
+      "source": "EvidenceResult",
+      "target": "OriginalSource",
+      "kind": "association",
+      "label": "original_sources",
+      "evidence": "ai_power_social_news_platform/contracts.py:58",
+      "multiplicity": "0..*"
+    },
+    {
+      "source": "PublicationDraft",
+      "target": "ShortVideo",
+      "kind": "association",
+      "label": "short_video",
+      "evidence": "ai_power_social_news_platform/contracts.py:84",
+      "multiplicity": "1"
+    },
+    {
+      "source": "ReviewPackage",
+      "target": "PublicationDraft",
+      "kind": "association",
+      "label": "draft",
+      "evidence": "ai_power_social_news_platform/contracts.py:93",
+      "multiplicity": "1"
+    },
+    {
+      "source": "ReviewPackage",
+      "target": "TextSummaryResult",
+      "kind": "association",
+      "label": "text",
+      "evidence": "ai_power_social_news_platform/contracts.py:94",
+      "multiplicity": "1"
+    },
+    {
+      "source": "ReviewPackage",
+      "target": "EvidenceResult",
+      "kind": "association",
+      "label": "evidence",
+      "evidence": "ai_power_social_news_platform/contracts.py:95",
+      "multiplicity": "1"
+    },
+    {
+      "source": "HumanApproval",
+      "target": "PublicationDraft",
+      "kind": "association",
+      "label": "reviewed_draft",
+      "evidence": "ai_power_social_news_platform/contracts.py:107",
+      "multiplicity": "1"
+    },
+    {
+      "source": "Orchestrator",
+      "target": "NewsCollector",
+      "kind": "association",
+      "label": "news_collector",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:45",
+      "multiplicity": "1"
+    },
+    {
+      "source": "Orchestrator",
+      "target": "EvidenceProvider",
+      "kind": "association",
+      "label": "evidence_provider",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:46",
+      "multiplicity": "1"
+    },
+    {
+      "source": "Orchestrator",
+      "target": "TextSummarizer",
+      "kind": "association",
+      "label": "text_summarizer",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:47",
+      "multiplicity": "1"
+    },
+    {
+      "source": "Orchestrator",
+      "target": "VideoSummarizer",
+      "kind": "association",
+      "label": "video_summarizer",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:48",
+      "multiplicity": "1"
+    },
+    {
+      "source": "Orchestrator",
+      "target": "PostCreator",
+      "kind": "association",
+      "label": "post_creator",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:49",
+      "multiplicity": "1"
+    },
+    {
+      "source": "TextSummarizer",
+      "target": "TextSummarizerAgent",
+      "kind": "association",
+      "label": "voiceover_agent",
+      "evidence": "ai_power_social_news_platform/text_summarizer/adapter.py:15",
+      "multiplicity": "1"
+    },
+    {
+      "source": "TextSummarizerAgent",
+      "target": "OpenAILLMClient",
+      "kind": "association",
+      "label": "llm_client",
+      "evidence": "ai_power_social_news_platform/text_summarizer/agent.py:35",
+      "multiplicity": "1"
+    },
+    {
+      "source": "LLMError",
+      "target": "RuntimeError",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/llm_client.py:13",
+      "multiplicity": null
+    },
+    {
+      "source": "LLMReply",
+      "target": "GeneratedContent",
+      "kind": "association",
+      "label": "content",
+      "evidence": "ai_power_social_news_platform/text_summarizer/llm_client.py:19",
+      "multiplicity": "1"
+    },
+    {
+      "source": "OpenAILLMClient",
+      "target": "Settings",
+      "kind": "association",
+      "label": "settings",
+      "evidence": "ai_power_social_news_platform/text_summarizer/llm_client.py:26",
+      "multiplicity": "1"
+    },
+    {
+      "source": "Contract",
+      "target": "BaseModel",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:10",
+      "multiplicity": null
+    },
+    {
+      "source": "Fact",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:25",
+      "multiplicity": null
+    },
+    {
+      "source": "Post",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:36",
+      "multiplicity": null
+    },
+    {
+      "source": "VisualAsset",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:53",
+      "multiplicity": null
+    },
+    {
+      "source": "NewsInput",
+      "target": "Fact",
+      "kind": "association",
+      "label": "facts",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:71",
+      "multiplicity": "0..*"
+    },
+    {
+      "source": "NewsInput",
+      "target": "Post",
+      "kind": "association",
+      "label": "posts",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:72",
+      "multiplicity": "0..*"
+    },
+    {
+      "source": "NewsInput",
+      "target": "VisualAsset",
+      "kind": "association",
+      "label": "visual_assets",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:73",
+      "multiplicity": "0..*"
+    },
+    {
+      "source": "NewsInput",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:68",
+      "multiplicity": null
+    },
+    {
+      "source": "SourceRecord",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:104",
+      "multiplicity": null
+    },
+    {
+      "source": "Provenance",
+      "target": "SourceRecord",
+      "kind": "association",
+      "label": "source_index",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:113",
+      "multiplicity": "0..*"
+    },
+    {
+      "source": "Provenance",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:110",
+      "multiplicity": null
+    },
+    {
+      "source": "PreparedNews",
+      "target": "NewsInput",
+      "kind": "association",
+      "label": "news",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:119",
+      "multiplicity": "1"
+    },
+    {
+      "source": "PreparedNews",
+      "target": "Provenance",
+      "kind": "association",
+      "label": "provenance",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:120",
+      "multiplicity": "1"
+    },
+    {
+      "source": "PreparedNews",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:118",
+      "multiplicity": null
+    },
+    {
+      "source": "ClaimSource",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:123",
+      "multiplicity": null
+    },
+    {
+      "source": "VisualBeat",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:128",
+      "multiplicity": null
+    },
+    {
+      "source": "GeneratedContent",
+      "target": "ClaimSource",
+      "kind": "association",
+      "label": "claim_source_map",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:137",
+      "multiplicity": "1..*"
+    },
+    {
+      "source": "GeneratedContent",
+      "target": "VisualBeat",
+      "kind": "association",
+      "label": "visual_plan",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:138",
+      "multiplicity": "4..6"
+    },
+    {
+      "source": "GeneratedContent",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:134",
+      "multiplicity": null
+    },
+    {
+      "source": "RunMetadata",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:141",
+      "multiplicity": null
+    },
+    {
+      "source": "SummarizerResult",
+      "target": "GeneratedContent",
+      "kind": "association",
+      "label": "content",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:154",
+      "multiplicity": "1"
+    },
+    {
+      "source": "SummarizerResult",
+      "target": "NewsInput",
+      "kind": "association",
+      "label": "input",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:155",
+      "multiplicity": "1"
+    },
+    {
+      "source": "SummarizerResult",
+      "target": "Provenance",
+      "kind": "association",
+      "label": "provenance",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:156",
+      "multiplicity": "1"
+    },
+    {
+      "source": "SummarizerResult",
+      "target": "RunMetadata",
+      "kind": "association",
+      "label": "metadata",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:157",
+      "multiplicity": "1"
+    },
+    {
+      "source": "SummarizerResult",
+      "target": "Contract",
+      "kind": "inheritance",
+      "label": "",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:153",
+      "multiplicity": null
+    },
+    {
+      "source": "Pipeline",
+      "target": "Orchestrator",
+      "kind": "dependency",
+      "label": "alias of",
+      "evidence": "ai_power_social_news_platform/pipeline.py",
+      "multiplicity": null
+    },
+    {
+      "source": "Orchestrator",
+      "target": "Review",
+      "kind": "dependency",
+      "label": "publish: check approval",
+      "evidence": "ai_power_social_news_platform/orchestrator.py",
+      "multiplicity": null
+    },
+    {
+      "source": "PostCreator",
+      "target": "Review",
+      "kind": "dependency",
+      "label": "run: check approval",
+      "evidence": "ai_power_social_news_platform/post_creator/agent.py",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizer",
+      "target": "InputLoader",
+      "kind": "dependency",
+      "label": "prepare_news",
+      "evidence": "ai_power_social_news_platform/text_summarizer/adapter.py",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizerAgent",
+      "target": "InputLoader",
+      "kind": "dependency",
+      "label": "prepare_news",
+      "evidence": "ai_power_social_news_platform/text_summarizer/agent.py",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizerAgent",
+      "target": "ContextLoader",
+      "kind": "dependency",
+      "label": "build_context",
+      "evidence": "ai_power_social_news_platform/text_summarizer/agent.py",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizerAgent",
+      "target": "Validation",
+      "kind": "dependency",
+      "label": "validate_content",
+      "evidence": "ai_power_social_news_platform/text_summarizer/agent.py",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizerAgent",
+      "target": "GeneratedContent",
+      "kind": "dependency",
+      "label": "validate reply",
+      "evidence": "ai_power_social_news_platform/text_summarizer/agent.py",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizerAgent",
+      "target": "RunMetadata",
+      "kind": "dependency",
+      "label": "create",
+      "evidence": "ai_power_social_news_platform/text_summarizer/agent.py",
+      "multiplicity": null
+    },
+    {
+      "source": "Orchestrator",
+      "target": "PublicationDraft",
+      "kind": "dependency",
+      "label": "create",
+      "evidence": "ai_power_social_news_platform/orchestrator.py",
+      "multiplicity": null
+    },
+    {
+      "source": "InputLoader",
+      "target": "SourceRecord",
+      "kind": "dependency",
+      "label": "create source index",
+      "evidence": "ai_power_social_news_platform/text_summarizer/input_loader.py",
+      "multiplicity": null
+    },
+    {
+      "source": "InputLoader",
+      "target": "Provenance",
+      "kind": "dependency",
+      "label": "create",
+      "evidence": "ai_power_social_news_platform/text_summarizer/input_loader.py",
+      "multiplicity": null
+    },
+    {
+      "source": "OpenAILLMClient",
+      "target": "OpenAI",
+      "kind": "dependency",
+      "label": "create / responses.parse",
+      "evidence": "ai_power_social_news_platform/text_summarizer/llm_client.py",
+      "multiplicity": null
+    },
+    {
+      "source": "OpenAI",
+      "target": "OpenAIAPI",
+      "kind": "dependency",
+      "label": "HTTPS /v1/responses",
+      "evidence": "ai_power_social_news_platform/text_summarizer/llm_client.py",
+      "multiplicity": null
+    },
+    {
+      "source": "OpenAILLMClient",
+      "target": "GeneratedContent",
+      "kind": "dependency",
+      "label": "text_format",
+      "evidence": "ai_power_social_news_platform/text_summarizer/llm_client.py",
+      "multiplicity": null
+    },
+    {
+      "source": "OpenAILLMClient",
+      "target": "LLMError",
+      "kind": "dependency",
+      "label": "raise",
+      "evidence": "ai_power_social_news_platform/text_summarizer/llm_client.py",
+      "multiplicity": null
+    },
+    {
+      "source": "Entry",
+      "target": "CLI",
+      "kind": "dependency",
+      "label": "main",
+      "evidence": "main.py",
+      "multiplicity": null
+    },
+    {
+      "source": "CLI",
+      "target": "InputLoader",
+      "kind": "dependency",
+      "label": "load_news_input",
+      "evidence": "ai_power_social_news_platform/__main__.py",
+      "multiplicity": null
+    },
+    {
+      "source": "CLI",
+      "target": "ContextLoader",
+      "kind": "dependency",
+      "label": "--check-input",
+      "evidence": "ai_power_social_news_platform/__main__.py",
+      "multiplicity": null
+    },
+    {
+      "source": "CLI",
+      "target": "TextSummarizerAgent",
+      "kind": "dependency",
+      "label": "create / run",
+      "evidence": "ai_power_social_news_platform/__main__.py",
+      "multiplicity": null
+    },
+    {
+      "source": "CLI",
+      "target": "OpenAILLMClient",
+      "kind": "dependency",
+      "label": "create",
+      "evidence": "ai_power_social_news_platform/__main__.py",
+      "multiplicity": null
+    },
+    {
+      "source": "CLI",
+      "target": "Settings",
+      "kind": "dependency",
+      "label": "from_env",
+      "evidence": "ai_power_social_news_platform/__main__.py",
+      "multiplicity": null
+    },
+    {
+      "source": "CLI",
+      "target": "Writer",
+      "kind": "dependency",
+      "label": "save_result",
+      "evidence": "ai_power_social_news_platform/__main__.py",
+      "multiplicity": null
+    },
+    {
+      "source": "CLI",
+      "target": "LLMError",
+      "kind": "dependency",
+      "label": "catch",
+      "evidence": "ai_power_social_news_platform/__main__.py",
+      "multiplicity": null
+    },
+    {
+      "source": "ContextLoader",
+      "target": "SystemPrompt",
+      "kind": "dependency",
+      "label": "read UTF-8",
+      "evidence": "ai_power_social_news_platform/text_summarizer/context_loader.py",
+      "multiplicity": null
+    },
+    {
+      "source": "ContextLoader",
+      "target": "StyleProfile",
+      "kind": "dependency",
+      "label": "read UTF-8",
+      "evidence": "ai_power_social_news_platform/text_summarizer/context_loader.py",
+      "multiplicity": null
+    },
+    {
+      "source": "Fact",
+      "target": "SchemaHelpers",
+      "kind": "dependency",
+      "label": "check_url",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "multiplicity": null
+    },
+    {
+      "source": "Post",
+      "target": "SchemaHelpers",
+      "kind": "dependency",
+      "label": "check_url",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "multiplicity": null
+    },
+    {
+      "source": "VisualAsset",
+      "target": "SchemaHelpers",
+      "kind": "dependency",
+      "label": "check_url",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py",
+      "multiplicity": null
+    },
+    {
+      "source": "ClaimSource",
+      "target": "SchemaTypes",
+      "kind": "dependency",
+      "label": "type",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:124; ai_power_social_news_platform/text_summarizer/schemas.py:125",
+      "multiplicity": null
+    },
+    {
+      "source": "CollectedPosts",
+      "target": "Aliases",
+      "kind": "dependency",
+      "label": "type",
+      "evidence": "ai_power_social_news_platform/contracts.py:19; ai_power_social_news_platform/contracts.py:20; ai_power_social_news_platform/contracts.py:21",
+      "multiplicity": null
+    },
+    {
+      "source": "ContextLoader",
+      "target": "Context",
+      "kind": "dependency",
+      "label": "out",
+      "evidence": "ai_power_social_news_platform/text_summarizer/context_loader.py:36",
+      "multiplicity": null
+    },
+    {
+      "source": "ContextLoader",
+      "target": "NewsInput",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/text_summarizer/context_loader.py:36",
+      "multiplicity": null
+    },
+    {
+      "source": "EvidenceProvider",
+      "target": "CollectedPosts",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/evidence_provider/agent.py:15",
+      "multiplicity": null
+    },
+    {
+      "source": "EvidenceProvider",
+      "target": "EvidenceResult",
+      "kind": "dependency",
+      "label": "out",
+      "evidence": "ai_power_social_news_platform/evidence_provider/agent.py:15",
+      "multiplicity": null
+    },
+    {
+      "source": "Fact",
+      "target": "SchemaTypes",
+      "kind": "dependency",
+      "label": "type",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:26; ai_power_social_news_platform/text_summarizer/schemas.py:27",
+      "multiplicity": null
+    },
+    {
+      "source": "GeneratedContent",
+      "target": "SchemaTypes",
+      "kind": "dependency",
+      "label": "type",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:135; ai_power_social_news_platform/text_summarizer/schemas.py:136",
+      "multiplicity": null
+    },
+    {
+      "source": "InputLoader",
+      "target": "NewsInput",
+      "kind": "dependency",
+      "label": "in / out",
+      "evidence": "ai_power_social_news_platform/text_summarizer/input_loader.py:15; ai_power_social_news_platform/text_summarizer/input_loader.py:54",
+      "multiplicity": null
+    },
+    {
+      "source": "InputLoader",
+      "target": "PreparedNews",
+      "kind": "dependency",
+      "label": "out",
+      "evidence": "ai_power_social_news_platform/text_summarizer/input_loader.py:134; ai_power_social_news_platform/text_summarizer/input_loader.py:15",
+      "multiplicity": null
+    },
+    {
+      "source": "NewsCollector",
+      "target": "Aliases",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/news_collector/agent.py:18",
+      "multiplicity": null
+    },
+    {
+      "source": "NewsCollector",
+      "target": "CollectedPosts",
+      "kind": "dependency",
+      "label": "out",
+      "evidence": "ai_power_social_news_platform/news_collector/agent.py:18",
+      "multiplicity": null
+    },
+    {
+      "source": "NewsCollector",
+      "target": "TrendSnapshot",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/news_collector/agent.py:18",
+      "multiplicity": null
+    },
+    {
+      "source": "NewsInput",
+      "target": "SchemaTypes",
+      "kind": "dependency",
+      "label": "type",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:69",
+      "multiplicity": null
+    },
+    {
+      "source": "OpenAILLMClient",
+      "target": "Context",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/text_summarizer/llm_client.py:28",
+      "multiplicity": null
+    },
+    {
+      "source": "OpenAILLMClient",
+      "target": "LLMReply",
+      "kind": "dependency",
+      "label": "out",
+      "evidence": "ai_power_social_news_platform/text_summarizer/llm_client.py:28",
+      "multiplicity": null
+    },
+    {
+      "source": "Orchestrator",
+      "target": "Aliases",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:51",
+      "multiplicity": null
+    },
+    {
+      "source": "Orchestrator",
+      "target": "CollectedPosts",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:61; ai_power_social_news_platform/orchestrator.py:80",
+      "multiplicity": null
+    },
+    {
+      "source": "Orchestrator",
+      "target": "EvidenceResult",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:80",
+      "multiplicity": null
+    },
+    {
+      "source": "Orchestrator",
+      "target": "HumanApproval",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:98",
+      "multiplicity": null
+    },
+    {
+      "source": "Orchestrator",
+      "target": "PublishedXPost",
+      "kind": "dependency",
+      "label": "out",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:98",
+      "multiplicity": null
+    },
+    {
+      "source": "Orchestrator",
+      "target": "ReviewPackage",
+      "kind": "dependency",
+      "label": "in / out",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:51; ai_power_social_news_platform/orchestrator.py:61; ai_power_social_news_platform/orchestrator.py:80; ai_power_social_news_platform/orchestrator.py:98",
+      "multiplicity": null
+    },
+    {
+      "source": "Orchestrator",
+      "target": "TextSummaryResult",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:80",
+      "multiplicity": null
+    },
+    {
+      "source": "Orchestrator",
+      "target": "TrendSnapshot",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/orchestrator.py:51",
+      "multiplicity": null
+    },
+    {
+      "source": "Post",
+      "target": "SchemaTypes",
+      "kind": "dependency",
+      "label": "type",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:37; ai_power_social_news_platform/text_summarizer/schemas.py:38",
+      "multiplicity": null
+    },
+    {
+      "source": "PostCreator",
+      "target": "HumanApproval",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/post_creator/agent.py:14",
+      "multiplicity": null
+    },
+    {
+      "source": "PostCreator",
+      "target": "PublicationDraft",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/post_creator/agent.py:14",
+      "multiplicity": null
+    },
+    {
+      "source": "PostCreator",
+      "target": "PublishedXPost",
+      "kind": "dependency",
+      "label": "out",
+      "evidence": "ai_power_social_news_platform/post_creator/agent.py:14",
+      "multiplicity": null
+    },
+    {
+      "source": "Review",
+      "target": "HumanApproval",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/review.py:6",
+      "multiplicity": null
+    },
+    {
+      "source": "Review",
+      "target": "PublicationDraft",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/review.py:6",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizer",
+      "target": "CollectedPosts",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/text_summarizer/adapter.py:17; ai_power_social_news_platform/text_summarizer/adapter.py:25; ai_power_social_news_platform/text_summarizer/adapter.py:30; ai_power_social_news_platform/text_summarizer/adapter.py:35",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizer",
+      "target": "SummarizerResult",
+      "kind": "dependency",
+      "label": "out",
+      "evidence": "ai_power_social_news_platform/text_summarizer/adapter.py:17",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizer",
+      "target": "TextSummaryResult",
+      "kind": "dependency",
+      "label": "out",
+      "evidence": "ai_power_social_news_platform/text_summarizer/adapter.py:35",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizerAgent",
+      "target": "NewsInput",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/text_summarizer/agent.py:38",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizerAgent",
+      "target": "PreparedNews",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/text_summarizer/agent.py:38",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummarizerAgent",
+      "target": "SummarizerResult",
+      "kind": "dependency",
+      "label": "out",
+      "evidence": "ai_power_social_news_platform/text_summarizer/agent.py:38",
+      "multiplicity": null
+    },
+    {
+      "source": "TextSummaryResult",
+      "target": "Aliases",
+      "kind": "dependency",
+      "label": "type",
+      "evidence": "ai_power_social_news_platform/contracts.py:69",
+      "multiplicity": null
+    },
+    {
+      "source": "TrendSnapshot",
+      "target": "Aliases",
+      "kind": "dependency",
+      "label": "type",
+      "evidence": "ai_power_social_news_platform/contracts.py:29",
+      "multiplicity": null
+    },
+    {
+      "source": "Validation",
+      "target": "GeneratedContent",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/text_summarizer/agent.py:13",
+      "multiplicity": null
+    },
+    {
+      "source": "Validation",
+      "target": "NewsInput",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/text_summarizer/agent.py:13",
+      "multiplicity": null
+    },
+    {
+      "source": "VideoSummarizer",
+      "target": "CollectedPosts",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/video_summarizer/agent.py:14",
+      "multiplicity": null
+    },
+    {
+      "source": "VideoSummarizer",
+      "target": "ShortVideo",
+      "kind": "dependency",
+      "label": "out",
+      "evidence": "ai_power_social_news_platform/video_summarizer/agent.py:14",
+      "multiplicity": null
+    },
+    {
+      "source": "VisualAsset",
+      "target": "SchemaTypes",
+      "kind": "dependency",
+      "label": "type",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:54; ai_power_social_news_platform/text_summarizer/schemas.py:56",
+      "multiplicity": null
+    },
+    {
+      "source": "VisualBeat",
+      "target": "SchemaTypes",
+      "kind": "dependency",
+      "label": "type",
+      "evidence": "ai_power_social_news_platform/text_summarizer/schemas.py:129; ai_power_social_news_platform/text_summarizer/schemas.py:130; ai_power_social_news_platform/text_summarizer/schemas.py:131",
+      "multiplicity": null
+    },
+    {
+      "source": "Writer",
+      "target": "SummarizerResult",
+      "kind": "dependency",
+      "label": "in",
+      "evidence": "ai_power_social_news_platform/text_summarizer/output_writer.py:12; ai_power_social_news_platform/text_summarizer/output_writer.py:29",
+      "multiplicity": null
+    }
+  ],
+  "class_count": 37,
+  "node_count": 54,
+  "connected_components": 1,
+  "view_count": 1,
+  "pipeline_alias": "Pipeline = Orchestrator"
+}

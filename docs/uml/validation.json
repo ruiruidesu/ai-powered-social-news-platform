@@ -1,0 +1,18 @@
+{
+  "page_count": 1,
+  "page_points": [
+    8182.8,
+    2264.0
+  ],
+  "class_count": 37,
+  "unique_nodes": 54,
+  "semantic_relations": 117,
+  "connected_components": 1,
+  "duplicate_nodes": 0,
+  "raster_image_objects": 0,
+  "all_class_members_present": true,
+  "rendered_unique_nodes": 54,
+  "node_rectangle_overlaps": 0,
+  "all_members_checked_in_own_svg_node": true,
+  "production_sources_unchanged_during_build": true
+}

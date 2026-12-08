@@ -1,0 +1,401 @@
+# AI Power Social News Platform
+
+阶段：**Preliminary Implementation**。已采用 Contract-First Development 建立五个 Agent 的接口与独立的 Internal Orchestration Layer；具体业务目前只有 **Text Summarizer** 的既有口播生成流程可用。
+
+既有 Text Summarizer 使用官方 OpenAI Python SDK 和 Pydantic，将新闻素材生成一份可人工审核的 30 秒英文口播草稿。新增骨架使用普通 Python 类、TypedDict 和 dataclass，没有安装新依赖，没有 LangChain、LangGraph、工具循环、Evaluator 或自动改稿。
+
+## 当前范围
+
+现有 Text Summarizer 的独立运行方式仍输出四部分：
+
+1. Story Angle：一句话新闻角度。
+2. Voiceover Script：纯美式英语口播，目标 85–95 词。
+3. Claim & Source Map：口播主张与事实/帖子 ID 或来源 URL 的对应表。
+4. Visual Plan：4–6 个与口播文字对应的画面建议。
+
+热点监测与帖子采集已由 News Collector 实现（见下文“Trend Monitor”）。当前不实现来源搜索、图片内容识别、单独的社交文案/摘要、视频制作或真实发布。Orchestrator 只负责调用和传递数据，遇到未实现模块会明确失败，不能宣称全流程业务已经跑通。生成结果必须经过人工审核。词数不是音频时长保证，30 秒仍需实际配音验证。
+
+## 五个 Agent 的职责与接口
+
+| 编号与名称 | 类及方法 | Input → Output | 当前状态 |
+| --- | --- | --- | --- |
+| Agent 01 — News Collector | `detect(history)`、`collect(query)`、`run(trends, *, observed_at, history=())` | Trends 快照 → `TrendCandidate` 列表；关键词 → 原始 `CollectedPosts` | **已实现**：暴增检测、X recent search、互动量排序；定时、存储、冷却和预算在 `trend_monitor.py` |
+| Agent 02 — Evidence Provider | `EvidenceProvider.run(collected_posts)` | 原始帖子 → `EvidenceResult` | `NotImplementedError`；预留跨来源核实、证据匹配、原始报道及最早可追溯来源研究 |
+| Agent 03 — Text Summarizer | `TextSummarizer.run(collected_posts, *, topic, as_of, asset_root=None)` | 原始帖子 → `TextSummaryResult` | 口播复用现有实现；News Brief 和 Social Post Text 暂为 `None` |
+| Agent 04 — Video Summarizer | `VideoSummarizer.run(voiceover_script, collected_posts)` | 口播＋原始帖子/媒体 → `ShortVideo` | `NotImplementedError`；TTS、截图、媒体选择、音画同步、字幕为未来内部步骤 |
+| Agent 05 — Post Creator | `PostCreator.run(draft, approval)` | 社交文字＋视频＋原始来源/证据链接＋人工授权 → `PublishedXPost` | 先检查授权，再抛出 `NotImplementedError`；未连接 X API |
+
+Text Summarizer 另有三个明确的能力入口：
+
+- `generate_voiceover(...) -> SummarizerResult`：返回完整的既有结果。
+- `generate_news_brief(...) -> str`：尚未实现，抛出 `NotImplementedError`。
+- `generate_social_post_text(...) -> str`：尚未实现，抛出 `NotImplementedError`。
+
+适配器的 `run()` 只调用已实现的口播能力；不会为了填满字段而复制口播充当摘要或社交文字。`None` 在这里明确表示能力未实现，后续将单独开发。
+
+## Trend Monitor（News Collector 的后台入口）
+
+X 自己的算法已经负责把话题推上热榜，所以系统不自己挖掘热点，而是**定时保存 Trends 快照、比较变化**：话题突然上榜并在连续几个快照里持续上升，才说明它正在发酵，这时才去抓帖子。Trends 每次请求 $0.010，每小时一次约 $7/月；按条计费的帖子读取只在触发后发生，并受每日预算限制。
+
+```text
+定时任务（每小时） → 拉取 Trends → 存快照（SQLite） → 暴增检测
+  → 无候选：结束
+  → 有候选 → 冷却去重 → 写提醒 →（加 --collect 时）搜索帖子 → 按互动量排序 → posts.json
+```
+
+暴增检测（`news_collector/spike_detector.py`）是纯函数，在时间窗（默认 6 小时）内对每个当前上榜的话题计算：
+
+| 信号 | 含义 |
+| --- | --- |
+| `new_entry` | 时间窗最早的快照里没有，后来才上榜 |
+| `growth_ratio` | `tweet_count` 相对时间窗内首次出现时的倍数 |
+| `rank_jump` | 相对首次出现时上升的名次 |
+| `rising_streak` | 最近连续上升的快照数（上榜算一次；无 `tweet_count` 时看排名） |
+
+条件：`rising_streak ≥ 2`，并且满足“新上榜”“增长 ≥ 2 倍”“排名上升 ≥ 10 名”之一。阈值都在 `SpikeConfig` 里。话题名会标准化（去 `#`、统一大小写），`#Earthquake` 和 `earthquake` 视为同一个。
+
+默认值：只看美国（WOEID 23424977）、不过滤话题、**触发后只提醒不抓取**、每次最多读 50 条帖子、保留前 20 条、同一话题 24 小时冷却、24 小时内最多读 500 条帖子。
+
+```powershell
+# 每小时跑一次（只提醒）
+.\.venv\Scripts\python.exe -m ai_power_social_news_platform.trend_monitor --env-file .env
+# 提醒并抓帖子
+.\.venv\Scripts\python.exe -m ai_power_social_news_platform.trend_monitor --env-file .env --collect
+# 手动模式（PoC/演示）：跳过检测，直接按关键词抓帖子
+.\.venv\Scripts\python.exe -m ai_power_social_news_platform.trend_monitor --env-file .env --keyword "Seattle food festival"
+# 用保存的 Trends JSON 离线试跑，不需要 Token、不花钱
+.\.venv\Scripts\python.exe -m ai_power_social_news_platform.trend_monitor --trends-file saved_trends.json
+```
+
+- 快照、触发记录和帖子读取量保存在 `state/trends.sqlite3`（Git 忽略）。
+- 提醒写到 `outputs/trend_alerts/`，抓到的帖子写到 `outputs/collected/<时间>-<话题>/posts.json`，可直接作为 `main.py --input` 的输入。
+- 帖子按 点赞×1 + 回复×1 + 转发×2 + 引用×2 排序；帖子对象原样保留，`includes` 只保留被选中帖子的作者和媒体，另加 `collection` 字段记录查询和排序方式。
+- 定时运行可用 Windows 任务计划程序每小时执行上面第一条命令（工作目录设为项目根目录）。
+
+## 系统数据流
+
+```mermaid
+flowchart LR
+    X[X Trends API JSON] --> NC[News Collector]
+    NC --> EP[Evidence Provider]
+    NC --> TS[Text Summarizer]
+    NC -->|Collected Posts / Raw Media| VS[Video Summarizer]
+    TS -->|Voiceover Script| VS
+    TS -->|Social Post Text| PC[Post Creator]
+    VS -->|Short Video| PC
+    EP -->|Original Source Links / Evidence Links| PC
+    TS --> HR[Human Review & Approval]
+    VS --> HR
+    EP --> HR
+    HR -->|Explicit Approval| PC
+    PC --> PX[Published X Post]
+```
+
+Human Review & Approval 是独立边界，不是第六个 Agent。News Brief 保留在 Text Summarizer 结果及审核材料中，不强制作为其他模块的前置依赖。
+
+`orchestrator.py` 中的 `Orchestrator` 是独立系统控制层，不属于五个 Agent。它通过构造函数接收五个 Agent 实例，采用普通对象组合。原来的 `pipeline.Pipeline` 是同一类的兼容别名，不存在第二套编排逻辑。
+
+控制层提供以下入口：
+
+1. `run_to_review(...)`：调用 News Collector，然后进入下游准备流程；不会发布。
+2. `run_from_posts(...)`：从已有原始帖子进入流程。Evidence Provider 和 Text Summarizer 分别收到原始 JSON 的独立副本，彼此不接收对方的输出。目前同步顺序执行，不实现并发。
+3. `prepare_review(posts, *, text, evidence)`：也可接收分别计算好的两个分支结果，调用 Video Summarizer，返回 `ReviewPackage`。
+4. `publish(review, approval)`：独立调用点，只有传入明确且与待发布内容匹配的人工决定，才会进入 Post Creator。当前 Post Creator 仍未实现。
+
+同步完整流程先调用 Evidence Provider，目的是在占位模块处尽早失败，避免随后无意义的付费 LLM 请求；这不构成“研究结果必须成为 Text Summarizer 输入”的依赖。Text Summarizer 原有 CLI 及新适配器均可完全独立运行。
+
+所有异常保留给调用方处理，不转换为虚假成功。当前没有定时器、历史数据库、任务队列或状态持久化。
+
+未来能力仅预留扩展位置，不增加空的框架或运行参数：
+
+| 能力 | 扩展位置 | 当前行为 |
+| --- | --- | --- |
+| 条件触发 | `run_to_review/run_from_posts` 的调用边界 | 调用方显式调用 |
+| 并行执行 | `run_from_posts` 中 Evidence Provider 与 Text Summarizer 的两个独立分支 | 同步顺序执行，数据契约无需改变 |
+| 状态管理 | 显式输入、返回的 `ReviewPackage` 及独立 `publish` 边界 | 无全局运行状态、数据库或恢复机制 |
+| 错误处理 | 各 Agent 调用边界 | 异常原样向上传播，停止后续依赖步骤；不自动重试或跳过 |
+
+Agent 不导入或调用 Orchestrator，因此可以分别开发和测试。Human Review & Approval 仍在控制层之外作出决定，由控制层检查后才允许进入发布步骤。
+
+## 数据契约与工程决策
+
+- **保留原始数据**：`CollectedPosts` 是 `TypedDict`，只记录已知的 `data/includes/meta` 结构，不重写 X JSON、不丢弃未知扩展字段、不将其强制转换为 VerifiedNews。样本中的空平台 ID 保持为空。
+- **轻量结构**：`contracts.py` 用原生 dataclass 定义模块结果，用 TypedDict 定义证据条目。它们主要提供类型契约，不是完整运行时 API 校验器；尚未明确的业务字段留待后续讨论。
+- **旁路元数据**：`topic`、`as_of` 是调用参数；调用方明确传入，不推断、不塞入原始 X 响应。趋势观察时间与历史数据通过 `observed_at`、`TrendSnapshot` 传递。
+- **EvidenceResult**：包含 `verified_claims`、`supporting_evidence`、`original_sources`；具体主张通过 `evidence_ids` 对应证据的 `id`。原始来源可带发布者、时间和最早可追溯标记；骨架不生成或认证这些内容。
+- **TextSummaryResult**：包含 `voiceover_script`、预留的 `news_brief/social_post_text` 和 `voiceover_details`。后者保留完整既有结果及 provenance，避免其他 Agent 依赖现有内部 Pydantic 类。
+- **ShortVideo**：只返回最终视频 `file_path`，不把语音、截图或字幕扩展成独立 Agent 输出。占位代码不会生成 MP4。
+- **审核与发布分开**：`PublicationDraft` 保存待发布文字、视频引用、原始来源和证据链接；`ReviewPackage` 同时保留文本结果和证据供人工审阅。`HumanApproval` 显式记录审核人、决定和被审阅的稿件；拒绝、缺失、空审核人或稿件不匹配会被阻止。系统不自动构造批准。
+- **发布结果**：`PublishedXPost` 预留真实 `post_id`、`post_url` 和来源回复 ID。当前从不伪造这些回执。
+- **适配而非重构**：新增 `text_summarizer/adapter.py`，原来的 `TextSummarizerAgent`、Schema、Prompt、Style Profile、配置、CLI、原始样本和原有测试均保持不动。
+- **依赖注入**：Orchestrator 接收实例，测试可以替换为 Mock；各 Agent 只共享契约，不读取其他 Agent 的内部状态。无抽象基类、注册中心或 Agent Framework。
+
+审核对象是轻量数据记录，不是完整的身份认证系统。真正发布实现前，还需由实际审核入口确认审核人身份，并确认视频文件内容未改变；本次不实现这些基础设施。
+
+## 系统骨架的使用方式
+
+下列代码展示真实适配器的接法；执行 `text.run(...)` 会调用既有 LLM，不是 Mock：
+
+```python
+import json
+from pathlib import Path
+from ai_power_social_news_platform.config import Settings
+from ai_power_social_news_platform.text_summarizer import OpenAILLMClient, TextSummarizerAgent
+from ai_power_social_news_platform.text_summarizer.adapter import TextSummarizer
+
+posts = json.loads(Path("data/posts_eva_yi_xie.json").read_text(encoding="utf-8"))
+existing_agent = TextSummarizerAgent(OpenAILLMClient(Settings.from_env(".env")))
+text = TextSummarizer(existing_agent)
+result = text.run(
+    posts,
+    topic="Eva Yi Xie detention and social media reactions",
+    as_of="2026-11-23",
+    asset_root=Path.cwd(),
+)
+print(result.voiceover_script)
+assert result.news_brief is None
+assert result.social_post_text is None
+```
+
+Orchestrator 的组装本身不会启动任务或发请求：
+
+```python
+from ai_power_social_news_platform.news_collector import NewsCollector
+from ai_power_social_news_platform.evidence_provider import EvidenceProvider
+from ai_power_social_news_platform.video_summarizer import VideoSummarizer
+from ai_power_social_news_platform.post_creator import PostCreator
+from ai_power_social_news_platform.orchestrator import Orchestrator
+
+orchestrator = Orchestrator(NewsCollector(), EvidenceProvider(), text, VideoSummarizer(), PostCreator())
+# 目前调用 orchestrator.run_from_posts(...) 会在 Evidence Provider 处明确报未实现。
+# 原来的 main.py 不使用 Orchestrator，继续保持 Text Summarizer 独立运行。
+# 旧代码仍可 from ai_power_social_news_platform.pipeline import Pipeline。
+```
+
+## 项目结构
+
+```text
+main.py                                  # 直接运行入口
+ai_power_social_news_platform/
+  __init__.py
+  __main__.py                            # CLI 参数、调用与错误退出
+  config.py                              # 环境变量及显式本地配置文件
+  contracts.py                           # 新增：跨 Agent 轻量数据契约
+  orchestrator.py                        # 独立控制层：同步调用、分支汇合、审核/发布边界
+  pipeline.py                            # 兼容名称：Pipeline = Orchestrator
+  review.py                              # 新增：独立人工授权检查
+  trend_monitor.py                       # 定时轮询入口：快照、检测、冷却、预算、提醒/抓取
+  news_collector/
+    __init__.py
+    agent.py                             # News Collector：detect / collect / run，互动量排序
+    spike_detector.py                    # 暴增检测（纯函数）及阈值配置
+    snapshot_store.py                    # SQLite：快照、触发记录、帖子读取量
+    x_client.py                          # X API 只读客户端（Trends、recent search），仅标准库
+  evidence_provider/
+    __init__.py
+    agent.py                             # 新增：Evidence Provider 接口
+  text_summarizer/
+    __init__.py                          # 公共 Python 接口
+    adapter.py                           # 新增：Text Summarizer 的系统接口适配器
+    agent.py                             # 一次生成及输出引用检查
+    schemas.py                           # Pydantic 输入/输出契约
+    input_loader.py                      # JSON 读取、适配、原始来源映射
+    context_loader.py                    # 原文加载与上下文组装
+    llm_client.py                        # 官方 SDK、超时和 API 错误处理
+    output_writer.py                     # JSON 保存和 Markdown 渲染
+    README.md                            # 模块需求与使用说明
+    prompts/system_prompt.md             # 原始任务指令
+    prompts/style_profile.md             # 原始风格规范
+  video_summarizer/
+    __init__.py
+    agent.py                             # 新增：Video Summarizer 接口
+  post_creator/
+    __init__.py
+    agent.py                             # 新增：Post Creator 接口
+data/posts_eva_yi_xie.json                # 首份原始测试素材，未经改写
+tests/test_text_summarizer.py             # 离线测试，使用模拟 HTTP
+tests/test_pipeline_contracts.py          # 新增：适配器、数据流与审核边界测试
+tests/test_orchestrator.py                # 控制层别名、失败传播及运行隔离测试
+tests/test_news_collector.py              # 暴增检测、快照存储、帖子排序、X 客户端、Trend Monitor
+outputs/                                 # 每次运行独立目录，Git 忽略
+requirements.txt                         # 经本机验证的直接依赖版本
+.env.example                             # 空密钥模板及所选模型
+.env                                     # 已有本地配置，Git 忽略
+.gitignore
+README.md
+.git/                                    # 已有 Git 仓库
+.venv/                                   # 已有独立环境，Git 忽略
+```
+
+正式项目名称为 **AI Power Social News Platform**；原文中的 Storytelling Agent 是 Text Summarizer Agent 的旧称。原始文件保留旧标题以保持内容完整。已有磁盘项目目录保持不动；Python 包名已从 `ai_powered_social_news_platform` 改为 `ai_power_social_news_platform`。
+
+两个 Few-shot Examples 已在此前根据用户要求删除，目前不在项目或运行时上下文中。本次骨架开发保留现状，没有恢复或重新创建 Examples，也未改变现有提示文件。
+
+## 环境和安装
+
+已在 Windows PowerShell、Python 3.14.3 上验证。现有 `.venv` 无需重新创建。从项目根目录执行：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe main.py --help
+```
+
+直接依赖：`openai==3.58.0`、`pydantic==2.14.4`。pip 会安装它们必要的传递依赖；版本记录针对直接依赖，不是完整环境锁文件。
+
+## 配置
+
+支持环境变量 `OPENAI_API_KEY`、`OPENAI_MODEL`。也可将 `.env.example` 复制为 `.env`，用本机编辑器填写密钥，然后显式传入 `--env-file .env`。若 `.env` 已存在，请直接编辑，不要覆盖已有配置。
+
+```text
+OPENAI_API_KEY=
+OPENAI_MODEL=gpt-6-astra
+```
+
+- 模型采用用户选择的 GPT-6 Astra，对应 API ID `gpt-6-astra`；实际使用还取决于账户模型权限。
+- 环境变量优先于配置文件，包括空的环境变量；如需使用文件中的值，请先清除同名环境变量。
+- `.env` 不自动搜索。文件只支持上面两个键、单行 `KEY=VALUE`、整行 `#` 注释和可选外层引号。
+- 不支持变量展开、`export`、行内注释或多行值；不会执行文件内容，也不会修改全局环境。
+- `.env` 已被 Git 忽略。不要把密钥放进源码、新闻 JSON、模板或聊天。
+- SDK 使用固定的 OpenAI 官方 API 地址，不接受第三方代理地址；日志不输出密钥或服务端错误正文。
+
+## 先检查输入，不调用模型
+
+首次样本的主题和截止日期已由用户确认，但不作为 Agent 的固定输入或默认值：
+
+```powershell
+.\.venv\Scripts\python.exe main.py --input data/posts_eva_yi_xie.json --topic "Eva Yi Xie detention and social media reactions" --as-of 2026-11-23 --asset-root . --check-input
+```
+
+预期：6 条帖子、5 个素材引用、2 份运行时上下文文件。当前没有随样本提供 5 张图片，所以报告缺失；文本素材仍可用于生成。`--check-input` 不需要 Key，不发 API 请求，也不创建输出文件。
+
+相对图片路径默认以输入 JSON 的目录为基准；样本内使用 `data/media/...`，因此从项目根目录运行时显式指定 `--asset-root .`。程序只检查路径是否存在，不读取或理解图片内容，也不下载远程 URL。
+
+## 真实生成
+
+本地配置就绪后执行：
+
+```powershell
+.\.venv\Scripts\python.exe main.py --input data/posts_eva_yi_xie.json --topic "Eva Yi Xie detention and social media reactions" --as-of 2026-11-23 --asset-root . --env-file .env
+```
+
+也支持 `python -m ai_power_social_news_platform` 加同样的参数。
+
+成功后在 `outputs/<UTC时间>-<随机后缀>/` 保存：
+
+- `result.json`：`content`、`input`、`provenance`、`metadata`。
+- `result.md`：原设计的四部分人工审核文档。
+
+可用 `--output-dir outputs/my-run` 指定一个**尚不存在**的运行目录。已有目录会在调用 API 前被拒绝，避免重复调用后覆盖旧结果。API 错误、拒绝、截断、结构错误或引用错误均以非零退出码结束，不作为成功结果导出。
+
+## 通用输入格式
+
+标准输入接受 `NewsInput`、符合该模型的 Python 字典，或对应的 JSON 文件。例如下面只是接口示例，不是真实新闻测试数据：
+
+```json
+{
+  "topic": "A library opens",
+  "as_of": "2026-11-23",
+  "facts": [
+    {
+      "id": "F1",
+      "text": "A library opened on Monday.",
+      "source_urls": ["https://example.org/library"]
+    }
+  ],
+  "posts": [],
+  "visual_assets": [],
+  "source_notes": []
+}
+```
+
+- `topic` 必填；`as_of` 必须是 ISO 日期或带时区的 ISO 时间。
+- `facts` 和 `posts` 至少一项非空。事实需要 ID、非空文字和来源 URL。
+- 帖子包含 `id`、`text`，可带 `original_id`、`author`、`created_at`、`lang`、`source_url`、`url_origin`、`metadata`。帖子原文不被翻译或改写。
+- 素材包含 `id`、`kind`（`image`、`video`、`source`），可带 `source_refs`、`local_path`、`url`、`description`、`availability`。
+- 素材 `availability` 为 `available`、`missing` 或 `unverified`。文件加载时可依据文件是否存在更新；内存调用不检查文件系统。
+- 事实、帖子和素材的 ID 在一次输入中必须全局唯一。未知标准字段会报错，扩展帖子元数据请放入 `metadata`。
+- 本阶段只有两种明确格式：标准新闻对象和 `data/includes/meta` 帖子集合。其他结构不会被猜测或静默转换。
+
+帖子集合需要另外传 `topic`、`as_of`。适配器为帖子分配 `P1` 等 ID，为素材分配 `A1` 等 ID，保留原始内容与 JSON 指针；缺失值继续保留为 null。由平台 ID 构造的 X 链接会标记为 `constructed`，不表示已验证链接或事实。
+
+## Python 调用与未来集成
+
+```python
+from ai_power_social_news_platform.config import Settings
+from ai_power_social_news_platform.text_summarizer import (
+    NewsInput, OpenAILLMClient, TextSummarizerAgent,
+    load_news_input, prepare_news, save_result,
+)
+
+agent = TextSummarizerAgent(OpenAILLMClient(Settings.from_env(".env")))
+
+# 文件接口：返回包含标准输入与来源追溯信息的 PreparedNews。
+prepared = load_news_input(
+    "data/posts_eva_yi_xie.json",
+    topic="Eva Yi Xie detention and social media reactions",
+    as_of="2026-11-23",
+    asset_root=".",
+)
+result = agent.run(prepared)
+print(result.content.voiceover_script)
+save_result(result, "outputs/manual-run")  # 目录必须尚不存在
+
+# 上游已给出标准字典时，可直接调用：
+# result = agent.run(standard_news_dict)
+# result = agent.run(NewsInput.model_validate(standard_news_dict))
+
+# 上游给出原始帖子字典时，先适配：
+# prepared = prepare_news(raw_posts_dict, topic="...", as_of="2026-11-23")
+# result = agent.run(prepared)
+
+# 下游无需读取临时文件：
+# result.content.voiceover_script
+# result.content.visual_plan
+# result.content.claim_source_map
+# result.model_dump(mode="json")
+# result.model_dump_json(indent=2)
+```
+
+`run()` 不读取新闻文件或写生成结果；它会读取固定提示词文件。使用同一个实例可连续处理不同事件，每次创建全新请求，不共享对话历史。文件读取和写出由独立函数负责。
+
+## 上下文与输出契约
+
+两份运行时文档全文加载：System Prompt、Style Profile。模块需求 README 不送入模型。
+
+经确认，LLM 响应的**传输格式**由 Markdown 改为严格 JSON Schema；原始文档不改写，而在 System 消息后追加明确的格式适配说明。SDK 的 `responses.parse` 解析为 `GeneratedContent`，再由 Python 确定性地渲染原有 Markdown 四部分。
+
+```text
+content.story_angle: str
+content.voiceover_script: str
+content.claim_source_map: [{claim, source_refs}]
+content.visual_plan: [{spoken_text, suggestion, source_refs}]  # 4–6 项
+```
+
+`claim_source_map` 只能引用输入事实/帖子 ID 或其来源 URL。画面可以另外引用非缺失的素材 ID/URL；示意图允许空引用。`spoken_text` 必须是口播的精确非空子串。
+
+`provenance` 保存原始输入、标准化输入对应的来源索引、原始文件位置和 SHA-256。内部来源 ID 必须结合本次输入摘要值使用，不能跨事件把两个 `P1` 当成同一帖子。`metadata` 保存模型、响应 ID、提示词与格式适配文本摘要、词数及人工审核标记，不保存 API Key。
+
+## 校验边界与失败行为
+
+- Pydantic 检查结构；Python 检查来源引用、画面对应文字与素材状态。
+- 词数为程序估算，85–95 词是目标，超出时提示人工检查，不自动重写。
+- 不检查新闻事实是否真实、引用是否在语义上支持主张，也不保证风格与口播时长。人工审核仍不可省略。
+- 单次请求最多发送 120,000 个上下文字符；超过时明确报错，不静默截断。这不是精确 token 预算。
+- SDK 超时为 120 秒，最多 2 次 SDK 网络/服务端重试；拒绝和内容错误不会触发自动改稿。`store=False`，无会话续接或工具调用。
+- 401 表示官方接口未接受凭据；请更新本机密钥。403/404 等错误可能涉及权限或模型配置，应依据账户设置检查。不要反复用失效密钥重试。
+
+## 测试
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m pip check
+```
+
+测试使用标准库 `unittest`，包括 SDK 实际序列化/解析与模拟 HTTP 的完整 CLI 到文件链路。它们不使用本机真实密钥，不访问网络，不产生真实新闻稿。测试通过不等于真实模型试跑成功；真实试跑必须单独报告。
+
+Trend Monitor 开发后共 58 项离线测试通过（新增 22 项，使用假 X 客户端，不访问网络、不花钱）。
+
+此前骨架开发验证：原有 20 项测试、12 项契约测试及 4 项控制层测试，共 36 项离线测试通过。新测试中的采集、研究、视频、发布和人工决定均是明确的测试替身；生产占位模块依然抛出 `NotImplementedError`。测试覆盖原始 JSON 完整传递、分支隔离、适配器对既有结果的保留、尚未实现字段、发布前人工授权边界、兼容别名及异常传播。
+
+本次没有真实 LLM、X、Gemini 或视频 API 调用，没有真实发布。既有新闻样本的 `--check-input` 通过；原有独立生成路径通过模拟 HTTP 测试验证。未来继续改进口播质量仍从 `text_summarizer/agent.py`、`context_loader.py` 和 `prompts/` 入手，而非修改 Pipeline。
