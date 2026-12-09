@@ -1,16 +1,23 @@
-"""Agent 05 — Post Creator: interface and approval gate only."""
+"""Agent 05 — Post Creator: approval gate, then publish through a publisher.
+
+Publishing is a deterministic script, not an LLM task. The default publisher
+drives x.com in a visible browser (x_browser.py) and records each step so
+failures resume without duplicate posts (publisher.py).
+"""
 
 from ..contracts import HumanApproval, PublicationDraft, PublishedXPost
 from ..review import require_approval
+from .publisher import XWebPublisher
 
 
 class PostCreator:
-    """Publish approved text/video and source/evidence links in X replies.
+    """Publish approved text/video, then one source/evidence reply per link."""
 
-    No X API client is configured. Even an approved request remains explicitly
-    unimplemented; no success receipt is fabricated.
-    """
+    def __init__(self, publisher: XWebPublisher | None = None) -> None:
+        self.publisher = publisher
 
     def run(self, draft: PublicationDraft, approval: HumanApproval) -> PublishedXPost:
         require_approval(draft, approval)
-        raise NotImplementedError("Post Creator: X publishing and source replies are not implemented.")
+        if self.publisher is None:
+            raise RuntimeError("Post Creator: no publisher configured; nothing was posted.")
+        return self.publisher.publish(draft)

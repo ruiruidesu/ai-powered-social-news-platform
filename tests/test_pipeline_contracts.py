@@ -87,7 +87,7 @@ class PlaceholderTests(unittest.TestCase):
         with self.assertRaisesRegex(NotImplementedError, "Video Summarizer"):
             VideoSummarizer().run("Synthetic test voiceover", sample_posts())
         draft = PublicationDraft("Synthetic text", ShortVideo("mock-only.mp4"), ())
-        with self.assertRaisesRegex(NotImplementedError, "Post Creator"):
+        with self.assertRaisesRegex(RuntimeError, "Post Creator: no publisher"):
             PostCreator().run(draft, HumanApproval(True, draft, "simulated-test-reviewer"))
 
     def test_post_creator_rejects_unapproved_direct_calls(self):

@@ -81,7 +81,7 @@ class PublicationDraft:
     """The exact audience-facing content and source replies to be reviewed."""
 
     social_post_text: str
-    short_video: ShortVideo
+    short_video: ShortVideo | None  # None: text-only post (allowed for testing before video exists)
     original_source_links: tuple[str, ...]
     supporting_evidence_links: tuple[str, ...] = ()
 

@@ -23,7 +23,7 @@
 | Agent 02 — Evidence Provider | `EvidenceProvider.run(collected_posts)` | 原始帖子 → `EvidenceResult` | `NotImplementedError`；预留跨来源核实、证据匹配、原始报道及最早可追溯来源研究 |
 | Agent 03 — Text Summarizer | `TextSummarizer.run(collected_posts, *, topic, as_of, asset_root=None)` | 原始帖子 → `TextSummaryResult` | 口播复用现有实现；News Brief 和 Social Post Text 暂为 `None` |
 | Agent 04 — Video Summarizer | `VideoSummarizer.run(voiceover_script, collected_posts)` | 口播＋原始帖子/媒体 → `ShortVideo` | `NotImplementedError`；TTS、截图、媒体选择、音画同步、字幕为未来内部步骤 |
-| Agent 05 — Post Creator | `PostCreator.run(draft, approval)` | 社交文字＋视频＋原始来源/证据链接＋人工授权 → `PublishedXPost` | 先检查授权，再抛出 `NotImplementedError`；未连接 X API |
+| Agent 05 — Post Creator | `PostCreator(publisher).run(draft, approval)` | 社交文字＋视频（可选）＋原始来源/证据链接＋人工授权 → `PublishedXPost` | **已实现**：先检查授权，再用浏览器自动化发主帖和每个来源一条回复；可断点续传、不会重复发帖 |
 
 Text Summarizer 另有三个明确的能力入口：
 
@@ -71,6 +71,47 @@ X 自己的算法已经负责把话题推上热榜，所以系统不自己挖掘
 - 提醒写到 `outputs/trend_alerts/`，抓到的帖子写到 `outputs/collected/<时间>-<话题>/posts.json`，可直接作为 `main.py --input` 的输入。
 - 帖子按 点赞×1 + 回复×1 + 转发×2 + 引用×2 排序；帖子对象原样保留，`includes` 只保留被选中帖子的作者和媒体，另加 `collection` 字段记录查询和排序方式。
 - 定时运行可用 Windows 任务计划程序每小时执行上面第一条命令（工作目录设为项目根目录）。
+
+## Post Creator（浏览器自动化发布）
+
+发布是确定性的脚本，不需要 LLM。为了不产生 X API 发帖费用，Post Creator 用 Playwright 驱动一个**看得见的浏览器窗口**（Windows 默认用系统自带的 Edge），在你已登录的 X 网页上完成发帖。
+
+> 注意：X 的服务条款限制非官方接口的自动化访问，使用网页自动化有账号被限制的风险。本项目是课程 demo，由账号所有者自行决定使用。脚本不隐藏自动化身份，也不绕过验证；X 要求验证时会暂停，等你在窗口里手动完成。
+
+流程：打开发帖框 → 填文字 → 上传视频（可选）→ 点 Post → 拿到帖子链接 → 每个来源链接发一条回复（原始来源在前，最多 3 条）。
+
+**不会重复发帖**：每份稿件在 `state/publish_log/` 有一份记录，逐步保存状态。
+
+| 状态 | 含义 | 重跑时 |
+| --- | --- | --- |
+| `pending` | 还没点 Post | 打开页面/填写/上传失败可自动重试（默认 2 次） |
+| `clicked` | 已点 Post，但没能确认结果 | **绝不自动再点**；你去 X 上看一眼，用 `--resolve-posted <链接>` 或 `--resolve-not-posted` 告诉脚本 |
+| `done` | 已确认帖子链接 | 跳过 |
+
+确认帖子链接的方式：优先读 X 的“已发送”提示里的链接；没有提示时，在当前页面（回复）或个人主页（主帖）里按文字查找，并排除之前已匹配过的帖子。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install playwright      # 用系统 Edge，无需额外下载浏览器
+# 第一次：在弹出的窗口里自己登录 X（密码不经过脚本），登录状态保存在 state/x_browser_profile/
+.\.venv\Scripts\python.exe -m ai_power_social_news_platform.post_creator --login
+# 课堂演示：填好内容、传好视频，但不点 Post
+.\.venv\Scripts\python.exe -m ai_power_social_news_platform.post_creator --draft draft.json --dry-run
+# 真正发布：终端里先显示全部内容，输入 PUBLISH 批准后才发
+.\.venv\Scripts\python.exe -m ai_power_social_news_platform.post_creator --draft draft.json
+```
+
+`draft.json`：
+
+```json
+{
+  "social_post_text": "Breaking: ...",
+  "video_path": "video.mp4",
+  "original_source_links": ["https://..."],
+  "supporting_evidence_links": ["https://..."]
+}
+```
+
+`video_path` 可以为 `null`（只发文字＋证据回复），相对路径以 draft 文件所在目录为准。发帖前会按 X 的计数方式检查长度（链接算 23，中日韩字符算 2，上限 280）。页面元素定位集中在 `post_creator/x_browser.py` 的 `SELECTORS`，X 改版时只改这一处。
 
 ## 系统数据流
 
@@ -211,12 +252,17 @@ ai_power_social_news_platform/
     agent.py                             # 新增：Video Summarizer 接口
   post_creator/
     __init__.py
-    agent.py                             # 新增：Post Creator 接口
+    __main__.py                          # 命令行：--login / --dry-run / 发布 / --resolve-*
+    agent.py                             # Post Creator：人工授权检查后调用 publisher
+    publisher.py                         # 分步发布、状态记录、重试与“不重复发帖”规则
+    x_browser.py                         # Playwright 驱动 x.com（SELECTORS 集中在此）
 data/posts_eva_yi_xie.json                # 首份原始测试素材，未经改写
 tests/test_text_summarizer.py             # 离线测试，使用模拟 HTTP
 tests/test_pipeline_contracts.py          # 新增：适配器、数据流与审核边界测试
 tests/test_orchestrator.py                # 控制层别名、失败传播及运行隔离测试
 tests/test_news_collector.py              # 暴增检测、快照存储、帖子排序、X 客户端、Trend Monitor
+tests/test_post_creator.py                # 发布逻辑（假驱动）＋真实浏览器对本地假 X 网站的端到端测试
+tests/fake_x_site.py                      # 本地模拟 X 发帖页面，用于测试，不需要账号
 outputs/                                 # 每次运行独立目录，Git 忽略
 requirements.txt                         # 经本机验证的直接依赖版本
 .env.example                             # 空密钥模板及所选模型
@@ -241,7 +287,7 @@ README.md
 .\.venv\Scripts\python.exe main.py --help
 ```
 
-直接依赖：`openai==3.58.0`、`pydantic==2.14.4`。pip 会安装它们必要的传递依赖；版本记录针对直接依赖，不是完整环境锁文件。
+直接依赖：`openai==3.58.0`、`pydantic==2.14.4`、`playwright==1.63.0`（仅 Post Creator 需要；未安装时浏览器测试自动跳过）。pip 会安装它们必要的传递依赖；版本记录针对直接依赖，不是完整环境锁文件。
 
 ## 配置
 
@@ -393,6 +439,8 @@ content.visual_plan: [{spoken_text, suggestion, source_refs}]  # 4–6 项
 ```
 
 测试使用标准库 `unittest`，包括 SDK 实际序列化/解析与模拟 HTTP 的完整 CLI 到文件链路。它们不使用本机真实密钥，不访问网络，不产生真实新闻稿。测试通过不等于真实模型试跑成功；真实试跑必须单独报告。
+
+Post Creator 开发后共 79 项离线测试通过（新增 21 项：其中 8 项用真实 Chromium 对本地假 X 网站跑完整发布流程，覆盖视频上传、页面加载失败重试、确认丢失不重复发帖、未登录、验证暂停、命令行 dry-run 与批准）。
 
 Trend Monitor 开发后共 58 项离线测试通过（新增 22 项，使用假 X 客户端，不访问网络、不花钱）。
 
