@@ -1,7 +1,7 @@
 """Post Creator command line.
 
-    # once: sign in to X in the automation browser window
-    python -m ai_power_social_news_platform.post_creator --login
+    # first: double-click open_x_browser.bat (opens Edge normally with the X profile)
+    # and sign in to X there once; keep that window open while publishing.
     # demo: fill the post and upload the video, but do not click Post
     python -m ai_power_social_news_platform.post_creator --draft draft.json --dry-run
     # publish (asks for your approval in the terminal first)
@@ -50,7 +50,10 @@ def preview(draft: PublicationDraft, publisher: XWebPublisher) -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="AI Power Social News Platform - Post Creator (browser)")
     parser.add_argument("--draft", type=Path, help="Publication draft JSON")
-    parser.add_argument("--login", action="store_true", help="Open the automation browser to sign in to X")
+    parser.add_argument("--port", type=int, default=9333, help="Debugging port of the X browser window")
+    parser.add_argument("--launch", action="store_true",
+                        help="Start a browser from the script instead of connecting to the open X window")
+    parser.add_argument("--login", action="store_true", help="(--launch mode) open a script-started browser to sign in")
     parser.add_argument("--dry-run", action="store_true", help="Fill and upload, but never click Post")
     parser.add_argument("--reviewer", help="Your name for the approval record (asked if omitted)")
     parser.add_argument("--resolve-posted", metavar="URL", help="The uncertain step did post; this is its URL")
@@ -68,10 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, *, ask=input) -> int:
     args = build_parser().parse_args(argv)
     channel = None if args.browser_channel == "bundled" else args.browser_channel
+    cdp_url = None if (args.launch or args.login) else f"http://127.0.0.1:{args.port}"
 
     def driver():
         return PlaywrightXDriver(args.profile_dir, base_url=args.base_url, channel=channel, pause=ask,
-                                 headless=args.headless)
+                                 headless=args.headless, cdp_url=cdp_url)
 
     publisher = XWebPublisher(driver, args.record_dir, max_replies=args.max_replies)
     try:

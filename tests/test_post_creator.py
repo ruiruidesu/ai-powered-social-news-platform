@@ -282,7 +282,7 @@ class BrowserFlowTests(unittest.TestCase):
             "social_post_text": TEXT, "video_path": "clip.mp4",
             "original_source_links": ["https://example.test/original"], "supporting_evidence_links": [],
         }), encoding="utf-8")
-        common = ["--draft", str(path), "--browser-channel", "bundled", "--headless", "--base-url", self.site.url,
+        common = ["--draft", str(path), "--launch", "--browser-channel", "bundled", "--headless", "--base-url", self.site.url,
                   "--profile-dir", str(self.root / "profile"), "--record-dir", str(self.root / "cli-log")]
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -300,6 +300,79 @@ class BrowserFlowTests(unittest.TestCase):
             self.assertEqual(main(common, ask=lambda message: next(answers)), 0)
         self.assertIn("Published:", out.getvalue())
         self.assertEqual([p["media"] for p in self.site.state.posts], ["clip.mp4", None])
+
+
+@unittest.skipUnless(browser_available(), "Playwright with Chromium is not installed")
+class ConnectModeTests(unittest.TestCase):
+    """Default mode: attach to a browser the person opened (here: Chromium started separately)."""
+
+    def setUp(self):
+        import socket
+        import subprocess
+        import time
+        import urllib.request
+        from playwright.sync_api import sync_playwright
+        from fake_x_site import FakeXSite
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        self.site = FakeXSite().__enter__()
+        with sync_playwright() as p:
+            executable = p.chromium.executable_path
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
+        self.browser = subprocess.Popen(
+            [executable, "--headless=new", "--no-sandbox", f"--remote-debugging-port={self.port}",
+             f"--user-data-dir={self.root / 'person-profile'}", f"{self.site.url}/home"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/version", timeout=1)
+                break
+            except Exception:
+                time.sleep(0.1)
+
+    def tearDown(self):
+        self.browser.kill()
+        self.browser.wait()
+        self.site.__exit__()
+        self.directory.cleanup()
+
+    def tabs(self):
+        import urllib.request
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/list") as response:
+            return [t for t in json.load(response) if t["type"] == "page"]
+
+    def test_publishes_in_a_new_tab_and_leaves_the_window_open(self):
+        from ai_power_social_news_platform.post_creator.x_browser import PlaywrightXDriver
+
+        before = len(self.tabs())
+        publisher = XWebPublisher(lambda: PlaywrightXDriver(
+            self.root / "unused", base_url=self.site.url, cdp_url=f"http://127.0.0.1:{self.port}",
+            action_timeout_s=3, confirm_timeout_s=3), self.root / "log")
+        result = publisher.publish(draft())
+        self.assertEqual(len(self.site.state.posts), 4)
+        self.assertEqual(result.post_id, self.site.state.posts[0]["id"])
+        self.assertIsNone(self.browser.poll())          # the person's browser is still running
+        self.assertEqual(len(self.tabs()), before)      # only our own tab was closed
+
+    def test_cli_default_connects_and_reports_missing_window(self):
+        from ai_power_social_news_platform.post_creator.__main__ import main
+
+        path = self.root / "draft.json"
+        path.write_text(json.dumps({"social_post_text": TEXT, "video_path": None,
+                                    "original_source_links": ["https://example.test/a"]}), encoding="utf-8")
+        common = ["--draft", str(path), "--base-url", self.site.url, "--record-dir", str(self.root / "log")]
+        answers = iter(["PUBLISH", "Rui"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(common + ["--port", str(self.port)], ask=lambda m: next(answers)), 0)
+        self.assertEqual(len(self.site.state.posts), 2)
+
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(main(common + ["--port", "1", "--dry-run"], ask=lambda m: ""), 1)
+        self.assertIn("open_x_browser.bat", err.getvalue())
 
 
 if __name__ == "__main__":

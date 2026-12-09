@@ -1,6 +1,13 @@
 """Drive x.com in a visible browser window with a dedicated, persistent profile.
 
-The person signs in once by hand (--login); the profile keeps the session.
+Two ways to get the browser:
+- connect (default): the person opens Edge themselves (open_x_browser.bat) with
+  a dedicated profile and a local debugging port; this code attaches, works in
+  a new tab, and leaves the window open. Signing in is ordinary browsing.
+- launch: this code starts the browser itself (used by tests and --login).
+
+Chromium (Edge/Chrome 136+) refuses remote control of the everyday default
+profile, so the dedicated profile is required either way.
 This code never types passwords and does not try to hide automation or solve
 verification challenges: when X asks for verification, it pauses and waits
 for the person.
@@ -9,11 +16,16 @@ All page selectors are in SELECTORS so an X layout change is fixed in one place.
 """
 
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urljoin
 
 from .publisher import DriverError, LoginRequired
+
+
+class BrowserNotOpen(RuntimeError):
+    """Connect mode: no browser is listening on the debugging port."""
 
 BASE_URL = "https://x.com"
 
@@ -50,12 +62,14 @@ def _wanted(text: str) -> str:
 class PlaywrightXDriver:
     def __init__(
         self, profile_dir: str | Path, *, base_url: str = BASE_URL, channel: str | None = "msedge",
+        cdp_url: str | None = None,
         headless: bool = False, pause: Callable[[str], None] = lambda message: input(message),
         action_timeout_s: float = 30, upload_timeout_s: float = 600, confirm_timeout_s: float = 20,
     ) -> None:
         self.profile_dir = Path(profile_dir)
         self.base_url = base_url.rstrip("/")
         self.channel = channel
+        self.cdp_url = cdp_url
         self.headless = headless
         self.pause = pause
         self.action_ms = action_timeout_s * 1000
@@ -67,23 +81,40 @@ class PlaywrightXDriver:
     def __enter__(self) -> "PlaywrightXDriver":
         from playwright.sync_api import sync_playwright  # imported lazily: optional dependency
 
-        self.profile_dir.mkdir(parents=True, exist_ok=True)
         self._playwright = sync_playwright().start()
         try:
-            self.context = self._playwright.chromium.launch_persistent_context(
-                str(self.profile_dir), channel=self.channel, headless=self.headless,
-                viewport={"width": 1280, "height": 900},
-            )
+            if self.cdp_url:
+                try:
+                    self._browser = self._playwright.chromium.connect_over_cdp(self.cdp_url)
+                except Exception:
+                    raise BrowserNotOpen(
+                        "Could not reach the X browser window. Double-click open_x_browser.bat in the project "
+                        "folder (close any other window of that X browser first), then run this again.") from None
+                self.context = self._browser.contexts[0] if self._browser.contexts else self._browser.new_context()
+                self.page = self.context.new_page()  # our own tab; the person's tabs are left alone
+            else:
+                self.profile_dir.mkdir(parents=True, exist_ok=True)
+                self._browser = None
+                self.context = self._playwright.chromium.launch_persistent_context(
+                    str(self.profile_dir), channel=self.channel, headless=self.headless,
+                    viewport={"width": 1280, "height": 900},
+                    chromium_sandbox=sys.platform == "win32",  # keep the sandbox; Linux CI runs as root
+                )
+                self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
         except Exception:
             self._playwright.stop()
             raise
         self.context.set_default_timeout(self.action_ms)
-        self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
         return self
 
     def __exit__(self, *exc) -> None:
-        self.context.close()
-        self._playwright.stop()
+        try:
+            if self._browser is not None:
+                self.page.close()  # close only our tab; the person's window stays open
+            else:
+                self.context.close()
+        finally:
+            self._playwright.stop()
 
     # ----- XDriver interface -----------------------------------------------------
     def open_login(self) -> None:
@@ -94,7 +125,7 @@ class PlaywrightXDriver:
         try:
             self.page.wait_for_selector(SELECTORS["profile_link"], timeout=self.action_ms)
         except Exception:
-            raise LoginRequired("Not signed in to X in the automation browser. Run with --login first.") from None
+            raise LoginRequired("Not signed in to X in the X browser window. Sign in there, then run this again.") from None
 
     def prepare_post(self, text: str, media_path: str | None) -> None:
         self._goto("/compose/post")
@@ -154,7 +185,7 @@ class PlaywrightXDriver:
             self.pause("X is asking for verification. Complete it in the browser window, then press Enter... ")
             return True
         if path.startswith(LOGIN_PATHS):
-            raise LoginRequired("X shows the sign-in page. Run with --login and sign in first.")
+            raise LoginRequired("X shows the sign-in page. Sign in in the X browser window, then run this again.")
         return False
 
     def _type(self, box, text: str) -> None:

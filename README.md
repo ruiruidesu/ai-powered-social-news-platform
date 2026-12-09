@@ -90,15 +90,20 @@ X 自己的算法已经负责把话题推上热榜，所以系统不自己挖掘
 
 确认帖子链接的方式：优先读 X 的“已发送”提示里的链接；没有提示时，在当前页面（回复）或个人主页（主帖）里按文字查找，并排除之前已匹配过的帖子。
 
+**浏览器从哪来**：默认由你自己打开。双击项目根目录的 `open_x_browser.bat`，会用**普通方式**打开 Edge，带一个专用配置（`state/x_browser_profile/`）和只在本机监听的调试端口 9333。第一次在这个窗口里登录 X，之后登录状态会一直保留。发帖时脚本只是连上这个窗口，开一个新标签页操作，结束后只关自己的标签页，窗口继续开着。
+
+> 为什么不能直接用你平时的 Edge：Chromium 内核（Edge/Chrome 136 起）为了防止盗取 Cookie，禁止远程控制默认的浏览器配置，只能用单独的配置目录。
+
 ```powershell
-.\.venv\Scripts\python.exe -m pip install playwright      # 用系统 Edge，无需额外下载浏览器
-# 第一次：在弹出的窗口里自己登录 X（密码不经过脚本），登录状态保存在 state/x_browser_profile/
-.\.venv\Scripts\python.exe -m ai_power_social_news_platform.post_creator --login
-# 课堂演示：填好内容、传好视频，但不点 Post
+.\.venv\Scripts\python.exe -m pip install playwright
+# 1. 双击 open_x_browser.bat，在打开的 Edge 里登录 X（只需第一次），窗口保持打开
+# 2. 课堂演示：填好内容、传好视频，但不点 Post
 .\.venv\Scripts\python.exe -m ai_power_social_news_platform.post_creator --draft draft.json --dry-run
-# 真正发布：终端里先显示全部内容，输入 PUBLISH 批准后才发
+# 3. 真正发布：终端里先显示全部内容，输入 PUBLISH 批准后才发
 .\.venv\Scripts\python.exe -m ai_power_social_news_platform.post_creator --draft draft.json
 ```
+
+如果提示找不到窗口：先关掉所有用这个专用配置打开的 Edge 窗口，再双击 `open_x_browser.bat`。也可以加 `--launch` 让脚本自己启动浏览器（测试时使用）。
 
 `draft.json`：
 
@@ -217,6 +222,7 @@ orchestrator = Orchestrator(NewsCollector(), EvidenceProvider(), text, VideoSumm
 
 ```text
 main.py                                  # 直接运行入口
+open_x_browser.bat                       # 双击：用专用配置打开 Edge，供 Post Creator 连接
 ai_power_social_news_platform/
   __init__.py
   __main__.py                            # CLI 参数、调用与错误退出
@@ -440,7 +446,7 @@ content.visual_plan: [{spoken_text, suggestion, source_refs}]  # 4–6 项
 
 测试使用标准库 `unittest`，包括 SDK 实际序列化/解析与模拟 HTTP 的完整 CLI 到文件链路。它们不使用本机真实密钥，不访问网络，不产生真实新闻稿。测试通过不等于真实模型试跑成功；真实试跑必须单独报告。
 
-Post Creator 开发后共 79 项离线测试通过（新增 21 项：其中 8 项用真实 Chromium 对本地假 X 网站跑完整发布流程，覆盖视频上传、页面加载失败重试、确认丢失不重复发帖、未登录、验证暂停、命令行 dry-run 与批准）。
+Post Creator 开发后共 81 项离线测试通过（新增 23 项：其中 10 项用真实 Chromium 对本地假 X 网站跑完整发布流程，覆盖视频上传、页面加载失败重试、确认丢失不重复发帖、未登录、验证暂停、命令行 dry-run 与批准，以及连接用户自己打开的浏览器、只关闭自己的标签页）。
 
 Trend Monitor 开发后共 58 项离线测试通过（新增 22 项，使用假 X 客户端，不访问网络、不花钱）。
 
