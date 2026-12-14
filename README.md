@@ -2,18 +2,20 @@
 
 阶段：**Preliminary Implementation**。已采用 Contract-First Development 建立五个 Agent 的接口与独立的 Internal Orchestration Layer；具体业务目前只有 **Text Summarizer** 的既有口播生成流程可用。
 
-既有 Text Summarizer 使用官方 OpenAI Python SDK 和 Pydantic，将新闻素材生成一份可人工审核的 30 秒英文口播草稿。新增骨架使用普通 Python 类、TypedDict 和 dataclass，没有安装新依赖，没有 LangChain、LangGraph、工具循环、Evaluator 或自动改稿。
+既有 Text Summarizer 使用官方 Google Gemini Python SDK（google-genai）和 Pydantic，将新闻素材生成一份可人工审核的 30 秒英文口播草稿。新增骨架使用普通 Python 类、TypedDict 和 dataclass，没有安装新依赖，没有 LangChain、LangGraph、工具循环、Evaluator 或自动改稿。
 
 ## 当前范围
 
-现有 Text Summarizer 的独立运行方式仍输出四部分：
+现有 Text Summarizer 的独立运行方式一次模型调用输出六部分：
 
 1. Story Angle：一句话新闻角度。
 2. Voiceover Script：纯美式英语口播，目标 85–95 词。
 3. Claim & Source Map：口播主张与事实/帖子 ID 或来源 URL 的对应表。
 4. Visual Plan：4–6 个与口播文字对应的画面建议。
+5. X Post：配合视频发在 X 上的事件摘要，开头一句抓眼球，≤280 字符、不含链接，并列出所依据的帖子/事实 ID。
+6. Video Edit Script：竖屏 9:16 分镜剪辑脚本，4–12 个镜头按顺序完整覆盖口播；每个镜头有画面、屏幕字幕、转场和来源。时间由 Python 按每秒 3 词估算，最终以实际配音为准。
 
-热点监测与帖子采集已由 News Collector 实现（见下文“Trend Monitor”）。当前不实现来源搜索、图片内容识别、单独的社交文案/摘要、视频制作或真实发布。Orchestrator 只负责调用和传递数据，遇到未实现模块会明确失败，不能宣称全流程业务已经跑通。生成结果必须经过人工审核。词数不是音频时长保证，30 秒仍需实际配音验证。
+热点监测与帖子采集已由 News Collector 实现（见下文“Trend Monitor”）。当前不实现来源搜索、图片内容识别、单独的新闻摘要（news brief）、视频制作或真实发布。Orchestrator 只负责调用和传递数据，遇到未实现模块会明确失败，不能宣称全流程业务已经跑通。生成结果必须经过人工审核。词数不是音频时长保证，30 秒仍需实际配音验证。
 
 ## 五个 Agent 的职责与接口
 
@@ -118,6 +120,52 @@ X 自己的算法已经负责把话题推上热榜，所以系统不自己挖掘
 
 `video_path` 可以为 `null`（只发文字＋证据回复），相对路径以 draft 文件所在目录为准。发帖前会按 X 的计数方式检查长度（链接算 23，中日韩字符算 2，上限 280）。页面元素定位集中在 `post_creator/x_browser.py` 的 `SELECTORS`，X 改版时只改这一处。
 
+## Social News Desk（今日趋势 → 挑帖子 → 联网核实 → 写稿 → 审核）
+
+前端（Next.js）、API（FastAPI）和三个后台程序共用本机的 PostgreSQL。每个程序用自己的数据库账号，权限只够做自己的事。
+
+**第一次准备（只做一次）**，在仓库目录的 PowerShell 里：
+
+```powershell
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -m ai_power_social_news_platform.db.setup     # 会问 postgres 密码和你的署名
+cd frontend; npm install; cd ..
+```
+
+`db.setup` 会建库 `newsdesk`、跑迁移、建四个登录账号（api、orchestrator、collector、writer），并把连接串写进 `.env`（不会打印密码）。代码更新带来新迁移时再跑一次即可（密码会轮换，之后要重启所有后台程序）。再在 `.env` 里确认有 `X_BEARER_TOKEN=...`，以及写稿和核实用的 `GEMINI_API_KEY=...`、`GEMINI_MODEL=...`。可选：`TRENDS_INTERVAL_MINUTES`（默认 30）、`TRENDS_WOEID`（默认 23424977 美国）、`DAILY_BUDGET_USD`（默认 5：任意 24 小时内 X API 的美元花费上限，Trends 和读帖子合计，超出后 collect 会停下）。
+
+**每次启动**：开五个 PowerShell 窗口，都先 `cd` 到仓库目录：
+
+| 窗口 | 命令 | 作用 |
+|---|---|---|
+| 1 | `.\.venv\Scripts\python -m ai_power_social_news_platform.workers orchestrator` | 排任务、推进状态 |
+| 2 | `.\.venv\Scripts\python -m ai_power_social_news_platform.workers collector` | 拉 X Trends、搜帖子（会花 X API 费用） |
+| 3 | `.\.venv\Scripts\python -m ai_power_social_news_platform.workers writer` | 联网核实和写稿（会花 Gemini 费用） |
+| 4 | `.\.venv\Scripts\python -m ai_power_social_news_platform.api` | API，127.0.0.1:8000 |
+| 5 | `cd frontend; npm run dev` | 打开 http://localhost:3000 |
+
+只想看界面、不想花 X 的钱：先别开窗口 2。
+
+**挑完帖子以后**：
+
+- 点 “Send to verification”：writer 让 Gemini 用 Google 搜索核实帖子里的每条主张，逐条判定 supported / refuted / not enough info，并保存证据链接。引用的网页会被下载并记录哈希；网站拒绝下载时，只有 Google 搜索确实返回过该网站才保留，并标为“仅搜索结果”。联网搜索要求 Gemini 项目开通付费（每月前 5000 次搜索免费），否则会报 429。
+- 没有被反驳、且证据不足的不超过一半时，自动进入写稿；否则停在 “Verified”，页面列出每条判定，由你点 “Continue to writing” 或放弃。
+- 也可以点 “Skip verification, write now”（挑帖子时、核实中或核实失败后都行），稿子会把所有说法归到帖子名下。跳过会记录为你的决定。
+- 写稿前，writer 先收集**素材**：所选帖子里的图片、视频、GIF（下载原文件），每条帖子的截图（X 官方嵌入卡片），核实时引用网页的截图和把引用原句高亮的截图，以及根据核实过的引句生成的“引用卡片”（标明是生成的，不是截图）。网站对自动浏览器弹出人机验证时只记录失败原因，不会去绕过，你可以自己截图上传。素材存在 `state/assets/story-<id>/`，每个文件都记录来源、作者和哈希；一次最多收集约 5 分钟，没收集完、失败的下次再试。
+- 写稿一次生成口播稿、X 帖子和分镜剪辑脚本，剪辑脚本的每个镜头会写明用哪个素材（编号 A12 这样），显示在 story 页面上，状态变成 “Waiting for review”。页面底部是素材区，可以预览、下载、复制编号、上传自己的文件（图片或视频，最大 500 MB）。
+- 不满意可以写一句修改意见点 “Rewrite with this note”，writer 会带着你的意见和全部素材重写。审批和发布还没接入 Desk。
+- 只想补收集某个 story 的素材：`.\.venv\Scripts\python -m ai_power_social_news_platform.workers assets --story <id>`。
+
+**测试**：需要数据库的测试默认跳过。用一个单独的测试库跑：
+
+```powershell
+.\.venv\Scripts\python -m ai_power_social_news_platform.db.setup --database newsdesk_test --env-file state\test.env
+$env:NEWSDESK_TEST_ENV="state\test.env"; $env:NEWSDESK_TEST_ADMIN_URL="postgresql://postgres:<密码>@localhost/newsdesk_test"
+.\.venv\Scripts\python -m unittest discover -s tests
+```
+
+测试会清空 `newsdesk_test` 里的数据，千万别指向 `newsdesk`。
+
 ## 系统数据流
 
 ```mermaid
@@ -186,11 +234,11 @@ Agent 不导入或调用 Orchestrator，因此可以分别开发和测试。Huma
 import json
 from pathlib import Path
 from ai_power_social_news_platform.config import Settings
-from ai_power_social_news_platform.text_summarizer import OpenAILLMClient, TextSummarizerAgent
+from ai_power_social_news_platform.text_summarizer import GeminiLLMClient, TextSummarizerAgent
 from ai_power_social_news_platform.text_summarizer.adapter import TextSummarizer
 
 posts = json.loads(Path("data/posts_eva_yi_xie.json").read_text(encoding="utf-8"))
-existing_agent = TextSummarizerAgent(OpenAILLMClient(Settings.from_env(".env")))
+existing_agent = TextSummarizerAgent(GeminiLLMClient(Settings.from_env(".env")))
 text = TextSummarizer(existing_agent)
 result = text.run(
     posts,
@@ -293,23 +341,23 @@ README.md
 .\.venv\Scripts\python.exe main.py --help
 ```
 
-直接依赖：`openai==3.58.0`、`pydantic==2.14.4`、`playwright==1.63.0`（仅 Post Creator 需要；未安装时浏览器测试自动跳过）。pip 会安装它们必要的传递依赖；版本记录针对直接依赖，不是完整环境锁文件。
+直接依赖：`google-genai==3.9.0`、`pydantic==2.14.4`、`playwright==1.63.0`（仅 Post Creator 需要；未安装时浏览器测试自动跳过）。pip 会安装它们必要的传递依赖；版本记录针对直接依赖，不是完整环境锁文件。
 
 ## 配置
 
-支持环境变量 `OPENAI_API_KEY`、`OPENAI_MODEL`。也可将 `.env.example` 复制为 `.env`，用本机编辑器填写密钥，然后显式传入 `--env-file .env`。若 `.env` 已存在，请直接编辑，不要覆盖已有配置。
+支持环境变量 `GEMINI_API_KEY`、`GEMINI_MODEL`（密钥在 Google AI Studio 创建）。也可将 `.env.example` 复制为 `.env`，用本机编辑器填写密钥，然后显式传入 `--env-file .env`。若 `.env` 已存在，请直接编辑，不要覆盖已有配置。
 
 ```text
-OPENAI_API_KEY=
-OPENAI_MODEL=gpt-6-astra
+GEMINI_API_KEY=
+GEMINI_MODEL=
 ```
 
-- 模型采用用户选择的 GPT-6 Astra，对应 API ID `gpt-6-astra`；实际使用还取决于账户模型权限。
+- `GEMINI_MODEL` 填 Google AI Studio 模型列表里的模型 ID；实际可用取决于账户权限。旧的 `OPENAI_*` 键仍被接受但不再读取。
 - 环境变量优先于配置文件，包括空的环境变量；如需使用文件中的值，请先清除同名环境变量。
 - `.env` 不自动搜索。文件只支持上面两个键、单行 `KEY=VALUE`、整行 `#` 注释和可选外层引号。
 - 不支持变量展开、`export`、行内注释或多行值；不会执行文件内容，也不会修改全局环境。
 - `.env` 已被 Git 忽略。不要把密钥放进源码、新闻 JSON、模板或聊天。
-- SDK 使用固定的 OpenAI 官方 API 地址，不接受第三方代理地址；日志不输出密钥或服务端错误正文。
+- SDK 使用 Gemini Developer API 的默认官方地址，不接受第三方代理地址；日志不输出密钥或服务端错误正文。
 
 ## 先检查输入，不调用模型
 
@@ -335,8 +383,8 @@ OPENAI_MODEL=gpt-6-astra
 
 成功后在 `outputs/<UTC时间>-<随机后缀>/` 保存：
 
-- `result.json`：`content`、`input`、`provenance`、`metadata`。
-- `result.md`：原设计的四部分人工审核文档。
+- `result.json`：`content`、`video_edit_script`（带估算时间的分镜）、`input`、`provenance`、`metadata`。
+- `result.md`：六部分人工审核文档。
 
 可用 `--output-dir outputs/my-run` 指定一个**尚不存在**的运行目录。已有目录会在调用 API 前被拒绝，避免重复调用后覆盖旧结果。API 错误、拒绝、截断、结构错误或引用错误均以非零退出码结束，不作为成功结果导出。
 
@@ -376,11 +424,11 @@ OPENAI_MODEL=gpt-6-astra
 ```python
 from ai_power_social_news_platform.config import Settings
 from ai_power_social_news_platform.text_summarizer import (
-    NewsInput, OpenAILLMClient, TextSummarizerAgent,
+    NewsInput, GeminiLLMClient, TextSummarizerAgent,
     load_news_input, prepare_news, save_result,
 )
 
-agent = TextSummarizerAgent(OpenAILLMClient(Settings.from_env(".env")))
+agent = TextSummarizerAgent(GeminiLLMClient(Settings.from_env(".env")))
 
 # 文件接口：返回包含标准输入与来源追溯信息的 PreparedNews。
 prepared = load_news_input(
@@ -404,6 +452,8 @@ save_result(result, "outputs/manual-run")  # 目录必须尚不存在
 # 下游无需读取临时文件：
 # result.content.voiceover_script
 # result.content.visual_plan
+# result.content.x_post.text
+# result.video_edit_script  # 带 start_s/end_s 估算时间
 # result.content.claim_source_map
 # result.model_dump(mode="json")
 # result.model_dump_json(indent=2)
@@ -413,18 +463,20 @@ save_result(result, "outputs/manual-run")  # 目录必须尚不存在
 
 ## 上下文与输出契约
 
-两份运行时文档全文加载：System Prompt、Style Profile。模块需求 README 不送入模型。
+三份运行时文档全文加载：System Prompt、Style Profile、`prompts/x_post_and_edit_script.md`（X 帖子和剪辑脚本的要求）。模块需求 README 不送入模型。
 
-经确认，LLM 响应的**传输格式**由 Markdown 改为严格 JSON Schema；原始文档不改写，而在 System 消息后追加明确的格式适配说明。SDK 的 `responses.parse` 解析为 `GeneratedContent`，再由 Python 确定性地渲染原有 Markdown 四部分。
+经确认，LLM 响应的**传输格式**由 Markdown 改为严格 JSON Schema；原始文档不改写，而在 System 消息后追加明确的格式适配说明。Gemini 按 `GeneratedContent` 的 JSON Schema 返回，Python 再校验一遍并确定性地渲染 Markdown 六部分。
 
 ```text
 content.story_angle: str
 content.voiceover_script: str
 content.claim_source_map: [{claim, source_refs}]
 content.visual_plan: [{spoken_text, suggestion, source_refs}]  # 4–6 项
+content.x_post: {text, source_refs}  # ≤280 字符，无链接
+content.edit_script: [{voiceover, visual, on_screen_text, transition, source_refs}]  # 4–12 个镜头
 ```
 
-`claim_source_map` 只能引用输入事实/帖子 ID 或其来源 URL。画面可以另外引用非缺失的素材 ID/URL；示意图允许空引用。`spoken_text` 必须是口播的精确非空子串。
+`claim_source_map` 只能引用输入事实/帖子 ID 或其来源 URL。画面可以另外引用非缺失的素材 ID/URL；示意图允许空引用。`spoken_text` 必须是口播的精确非空子串。剪辑脚本各镜头的 `voiceover` 必须按顺序首尾相接地切分整段口播，不能跳过、重复或改写。
 
 `provenance` 保存原始输入、标准化输入对应的来源索引、原始文件位置和 SHA-256。内部来源 ID 必须结合本次输入摘要值使用，不能跨事件把两个 `P1` 当成同一帖子。`metadata` 保存模型、响应 ID、提示词与格式适配文本摘要、词数及人工审核标记，不保存 API Key。
 

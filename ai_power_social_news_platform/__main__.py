@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .config import Settings
-from .text_summarizer import LLMError, OpenAILLMClient, TextSummarizerAgent, load_news_input, save_result
+from .text_summarizer import LLMError, GeminiLLMClient, TextSummarizerAgent, load_news_input, save_result
 from .text_summarizer.context_loader import build_context
 
 
@@ -36,7 +36,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if output_dir.exists():
             raise ValueError("Output directory already exists; choose a new run directory.")
-        result = TextSummarizerAgent(OpenAILLMClient(settings)).run(prepared)
+        result = TextSummarizerAgent(GeminiLLMClient(settings)).run(prepared)
         save_result(result, output_dir)
         print(f"Saved: {output_dir.resolve()}")
         print(f"Voiceover words: {result.metadata.word_count} | Human review required; audio duration not verified.")

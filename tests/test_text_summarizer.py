@@ -11,7 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx2
-from openai import OpenAI
+from google import genai
+from google.genai import types
 from pydantic import ValidationError
 
 from ai_power_social_news_platform.__main__ import main
@@ -22,7 +23,7 @@ from ai_power_social_news_platform.text_summarizer import (
 )
 from ai_power_social_news_platform.text_summarizer.agent import validate_content
 from ai_power_social_news_platform.text_summarizer.context_loader import build_context
-from ai_power_social_news_platform.text_summarizer.llm_client import LLMError, LLMReply, OpenAILLMClient
+from ai_power_social_news_platform.text_summarizer.llm_client import GeminiLLMClient, LLMError, LLMReply
 from ai_power_social_news_platform.text_summarizer.output_writer import render_markdown
 
 
@@ -50,6 +51,9 @@ def content(source="F1"):
         claim_source_map=[{"claim": lines[0], "source_refs": [source]}],
         visual_plan=[{"spoken_text": line, "suggestion": "Use a clearly labeled simple diagram.",
                       "source_refs": []} for line in lines],
+        x_post={"text": "A library just opened. Here is why readers care.", "source_refs": [source]},
+        edit_script=[{"voiceover": line, "visual": "Text card with a simple diagram.", "on_screen_text": "",
+                      "transition": "cut", "source_refs": []} for line in lines],
     )
 
 
@@ -65,23 +69,20 @@ class FakeLLM:
 
 
 def sdk_client(handler):
-    return OpenAI(
-        api_key="offline-test-key", max_retries=0,
-        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
+    return genai.Client(
+        api_key="offline-test-key",
+        http_options=types.HttpOptions(httpx_client=httpx2.Client(transport=httpx2.MockTransport(handler))),
     )
 
 
-def api_payload(generated=None, status="completed", refusal=False):
-    body = {"type": "refusal", "refusal": "Test refusal"} if refusal else {
-        "type": "output_text", "text": (generated or content()).model_dump_json(), "annotations": [],
-    }
+def api_payload(generated=None, finish_reason="STOP", blocked=False):
+    """A Gemini generateContent response body."""
+    if blocked:
+        return {"promptFeedback": {"blockReason": "SAFETY"}, "responseId": "resp_offline_test"}
     return {
-        "id": "resp_offline_test", "object": "response", "created_at": 0,
-        "status": status, "model": "offline-test-model",
-        "output": [{"id": "msg_test", "type": "message", "role": "assistant",
-                    "status": "completed", "content": [body]}],
-        "incomplete_details": {"reason": "max_output_tokens"} if status == "incomplete" else None,
-        "error": None, "parallel_tool_calls": False, "tool_choice": "none", "tools": [],
+        "candidates": [{"content": {"role": "model", "parts": [{"text": (generated or content()).model_dump_json()}]},
+                        "finishReason": finish_reason, "index": 0}],
+        "modelVersion": "offline-test-model", "responseId": "resp_offline_test",
     }
 
 
@@ -181,6 +182,39 @@ class ContextAndAgentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unavailable"):
             validate_content(generated, prepare_news(payload).news)
 
+    def test_x_post_limits(self):
+        news = prepare_news(standard_news()).news
+        for text, message in (("x" * 281, "280"), ("Read more at https://example.org", "URLs")):
+            generated = content()
+            generated.x_post.text = text
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                validate_content(generated, news)
+        generated = content()
+        generated.x_post.source_refs = ["P999"]
+        with self.assertRaisesRegex(ValueError, "X post cites"):
+            validate_content(generated, news)
+
+    def test_edit_script_must_cover_the_voiceover_in_order(self):
+        news = prepare_news(standard_news()).news
+        cases = {
+            "skipped line": lambda shots: shots.pop(1),
+            "reordered": lambda shots: shots.reverse(),
+            "missing ending": lambda shots: shots.pop(),
+            "invented words": lambda shots: setattr(shots[0], "voiceover", "A library opened on Tuesday."),
+        }
+        for name, change in cases.items():
+            generated = content()
+            change(generated.edit_script)
+            with self.subTest(name), self.assertRaises(ValueError):
+                validate_content(generated, news)
+        validate_content(content(), news)
+
+    def test_timeline_is_estimated_from_word_count(self):
+        from ai_power_social_news_platform.text_summarizer.agent import estimate_timeline
+        shots = estimate_timeline(content())
+        self.assertEqual([(s.start_s, s.end_s) for s in shots[:2]], [(0.0, 1.7), (1.7, 4.0)])
+        self.assertEqual(shots[-1].voiceover, "What will you read first?")
+
     def test_schema_rejects_missing_fields_and_wrong_beat_count(self):
         generated = content().model_dump()
         del generated["story_angle"]
@@ -204,7 +238,8 @@ class ContextAndAgentTests(unittest.TestCase):
             restored = SummarizerResult.model_validate_json((target / "result.json").read_text(encoding="utf-8"))
             self.assertEqual(restored, result)
             markdown = render_markdown(result)
-            self.assertEqual(markdown.count("### "), 4)
+            self.assertEqual(markdown.count("### "), 6)
+            self.assertIn("| 1 | 0.0–1.7s | A library opened on Monday. |", markdown)
             self.assertIn(result.content.voiceover_script, markdown)
             with self.assertRaises(FileExistsError):
                 save_result(result, target)
@@ -214,15 +249,15 @@ class ConfigurationTests(unittest.TestCase):
     def test_environment_precedence_and_secret_repr(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env"
-            path.write_text("OPENAI_API_KEY=local-test-secret\nOPENAI_MODEL=file-model\n", encoding="utf-8")
-            with patch.dict(os.environ, {"OPENAI_MODEL": "env-model"}, clear=True):
+            path.write_text("GEMINI_API_KEY=local-test-secret\nGEMINI_MODEL=file-model\n", encoding="utf-8")
+            with patch.dict(os.environ, {"GEMINI_MODEL": "env-model"}, clear=True):
                 settings = Settings.from_env(path)
             self.assertEqual(settings.model, "env-model")
             self.assertEqual(settings.api_key, "local-test-secret")
             self.assertNotIn("local-test-secret", repr(settings))
 
     def test_missing_and_bad_config_errors_do_not_echo_secret_values(self):
-        with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(ValueError, "OPENAI_API_KEY"):
+        with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(ValueError, "GEMINI_API_KEY"):
             Settings.from_env()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env"
@@ -235,45 +270,60 @@ class ConfigurationTests(unittest.TestCase):
 class SDKIntegrationTests(unittest.TestCase):
     def call_with_transport(self, handler):
         client = sdk_client(handler)
-        with patch(MODULE + ".OpenAI", return_value=client):
-            return OpenAILLMClient(Settings("offline-test-key", "configured-model")).generate(
+        with patch(MODULE + ".genai.Client", return_value=client):
+            return GeminiLLMClient(Settings("offline-test-key", "configured-model")).generate(
                 build_context(prepare_news(standard_news()).news)
             )
 
     def test_real_sdk_serializes_schema_and_parses_response(self):
         captured = []
         def handler(request):
-            captured.append(json.loads(request.content))
+            captured.append(request)
             return httpx2.Response(200, json=api_payload())
         reply = self.call_with_transport(handler)
         self.assertIsInstance(reply.content, GeneratedContent)
         self.assertEqual(reply.model, "offline-test-model")
+        self.assertEqual(reply.response_id, "resp_offline_test")
         request = captured[0]
-        self.assertEqual(request["model"], "configured-model")
-        self.assertEqual(request["text"]["format"]["type"], "json_schema")
-        self.assertTrue(request["text"]["format"]["strict"])
-        self.assertFalse(request["store"])
-        self.assertNotIn("previous_response_id", request)
-        self.assertNotIn("tools", request)
+        self.assertTrue(request.url.path.endswith("/models/configured-model:generateContent"))
+        body = json.loads(request.content)
+        config = body["generationConfig"]
+        self.assertEqual(config["responseMimeType"], "application/json")
+        self.assertEqual(config["responseJsonSchema"]["required"],
+                         ["story_angle", "voiceover_script", "claim_source_map", "visual_plan", "x_post", "edit_script"])
+        # System prompt and style profile go in the system instruction; only the news JSON is content.
+        system = body["systemInstruction"]["parts"][0]["text"]
+        self.assertIn("STYLE PROFILE", system)
+        self.assertEqual(len(body["contents"]), 1)
+        self.assertEqual(json.loads(body["contents"][0]["parts"][0]["text"])["topic"], "A library opens")
+        self.assertNotIn("tools", body)
 
     def test_authentication_failure_is_sanitized(self):
         def handler(request):
-            return httpx2.Response(401, json={"error": {"message": "do-not-echo-secret", "type": "authentication_error"}})
+            return httpx2.Response(401, json={"error": {"code": 401, "message": "do-not-echo-secret", "status": "UNAUTHENTICATED"}})
         with self.assertRaisesRegex(LLMError, "status=401") as caught:
             self.call_with_transport(handler)
         self.assertNotIn("do-not-echo-secret", str(caught.exception))
 
+    def test_depleted_prepaid_credits_are_explained(self):
+        def handler(request):
+            return httpx2.Response(402, json={"error": {"code": 402, "message": "do-not-echo", "status": "FAILED_PRECONDITION"}})
+        with self.assertRaisesRegex(LLMError, "top up") as caught:
+            self.call_with_transport(handler)
+        self.assertNotIn("do-not-echo", str(caught.exception))
+
     def test_refusal_and_incomplete_are_not_success(self):
-        for payload in (api_payload(refusal=True), api_payload(status="incomplete")):
-            with self.subTest(status=payload["status"]), self.assertRaises(LLMError):
+        for name, payload in (("blocked", api_payload(blocked=True)), ("max_tokens", api_payload(finish_reason="MAX_TOKENS")),
+                              ("safety", api_payload(finish_reason="SAFETY"))):
+            with self.subTest(name), self.assertRaises(LLMError):
                 self.call_with_transport(lambda request: httpx2.Response(200, json=payload))
 
     def test_cli_sample_to_export_with_real_sdk_and_mock_http(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "result"
             client = sdk_client(lambda request: httpx2.Response(200, json=api_payload(content("P1"))))
-            with patch(MODULE + ".OpenAI", return_value=client), patch.dict(
-                os.environ, {"OPENAI_API_KEY": "offline-test-key", "OPENAI_MODEL": "configured-model"}, clear=True
+            with patch(MODULE + ".genai.Client", return_value=client), patch.dict(
+                os.environ, {"GEMINI_API_KEY": "offline-test-key", "GEMINI_MODEL": "configured-model"}, clear=True
             ), contextlib.redirect_stdout(io.StringIO()):
                 code = main(["--input", str(SAMPLE), "--topic", TOPIC, "--as-of", "2026-11-23",
                              "--asset-root", str(ROOT), "--output-dir", str(target)])
@@ -285,7 +335,7 @@ class SDKIntegrationTests(unittest.TestCase):
             self.assertTrue((target / "result.md").is_file())
 
     def test_check_input_needs_no_credentials_and_never_calls_sdk(self):
-        with patch(MODULE + ".OpenAI") as constructor, patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(io.StringIO()):
+        with patch(MODULE + ".genai.Client") as constructor, patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(io.StringIO()):
             code = main(["--input", str(SAMPLE), "--topic", TOPIC, "--as-of", "2026-11-23", "--check-input"])
         self.assertEqual(code, 0)
         constructor.assert_not_called()

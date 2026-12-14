@@ -23,6 +23,16 @@ def render_markdown(result: SummarizerResult) -> str:
     for number, beat in enumerate(content.visual_plan, 1):
         refs = f" (Sources: {', '.join(beat.source_refs)})" if beat.source_refs else ""
         lines.append(f"{number}. {beat.spoken_text} — {beat.suggestion}{refs}")
+    post = content.x_post
+    lines.extend(["", "### X Post", "", post.text, "",
+                  f"({len(post.text)}/280 characters · Sources: {', '.join(post.source_refs)})"])
+    lines.extend(["", "### Video Edit Script", "",
+                  "Vertical 9:16. Times are estimated from word count (3 words/s); the recorded audio sets the final cut.", "",
+                  "| # | Time | Voiceover | Visual | On-screen text | Transition | Sources |",
+                  "| --- | --- | --- | --- | --- | --- | --- |"])
+    for number, shot in enumerate(result.video_edit_script, 1):
+        lines.append(f"| {number} | {shot.start_s:.1f}–{shot.end_s:.1f}s | {_cell(shot.voiceover)} | {_cell(shot.visual)} | "
+                     f"{_cell(shot.on_screen_text)} | {_cell(shot.transition)} | {_cell(', '.join(shot.source_refs))} |")
     return "\n".join(lines) + "\n"
 
 

@@ -58,7 +58,7 @@ class TextAdapterTests(unittest.TestCase):
         self.assertEqual(result.voiceover_details["provenance"]["raw_input"], before)
         self.assertEqual(result.voiceover_details["provenance"]["source_index"]["P2"]["raw_pointer"], "/data/1")
         self.assertIsNone(result.news_brief)
-        self.assertIsNone(result.social_post_text)
+        self.assertEqual(result.social_post_text, result.voiceover_details["content"]["x_post"]["text"])
         self.assertEqual(len(fake_llm.contexts), 1)
         self.assertEqual(json.loads(json.dumps(asdict(result)))["voiceover_script"], result.voiceover_script)
 
@@ -69,13 +69,19 @@ class TextAdapterTests(unittest.TestCase):
         self.assertEqual(result.input.topic, TOPIC)
         self.assertEqual(len(result.provenance.raw_input["data"]), 6)
 
-    def test_unimplemented_text_capabilities_do_not_call_llm(self):
+    def test_unimplemented_news_brief_does_not_call_llm(self):
         fake_llm = FakeLLM()
         adapter = TextSummarizer(TextSummarizerAgent(fake_llm))
-        for method in (adapter.generate_news_brief, adapter.generate_social_post_text):
-            with self.subTest(method=method.__name__), self.assertRaises(NotImplementedError):
-                method(sample_posts(), topic=TOPIC, as_of=AS_OF)
+        with self.assertRaises(NotImplementedError):
+            adapter.generate_news_brief(sample_posts(), topic=TOPIC, as_of=AS_OF)
         self.assertEqual(fake_llm.contexts, [])
+
+    def test_social_post_text_comes_from_the_generated_x_post(self):
+        fake_llm = FakeLLM()
+        text = TextSummarizer(TextSummarizerAgent(fake_llm)).generate_social_post_text(
+            sample_posts(), topic=TOPIC, as_of=AS_OF)
+        self.assertEqual(text, "A library just opened. Here is why readers care.")
+        self.assertEqual(len(fake_llm.contexts), 1)
 
 
 class PlaceholderTests(unittest.TestCase):

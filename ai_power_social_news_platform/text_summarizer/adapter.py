@@ -30,7 +30,8 @@ class TextSummarizer:
     def generate_social_post_text(
         self, collected_posts: CollectedPosts, *, topic: str, as_of: str,
     ) -> str:
-        raise NotImplementedError("Text Summarizer: Social Post Text generation is not implemented.")
+        # Generated together with the voiceover, so this costs one full model call.
+        return self.generate_voiceover(collected_posts, topic=topic, as_of=as_of).content.x_post.text
 
     def run(
         self, collected_posts: CollectedPosts, *, topic: str, as_of: str,
@@ -39,8 +40,9 @@ class TextSummarizer:
         result = self.generate_voiceover(
             collected_posts, topic=topic, as_of=as_of, asset_root=asset_root,
         )
-        # Do not invent a brief or relabel the voiceover as a social post.
+        # The X post is generated in the same call; the news brief is still not implemented.
         return TextSummaryResult(
             voiceover_script=result.content.voiceover_script,
+            social_post_text=result.content.x_post.text,
             voiceover_details=result.model_dump(mode="json"),
         )

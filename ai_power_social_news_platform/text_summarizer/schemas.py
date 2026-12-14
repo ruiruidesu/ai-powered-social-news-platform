@@ -131,11 +131,32 @@ class VisualBeat(Contract):
     source_refs: list[Text]
 
 
+class XPost(Contract):
+    text: Text
+    source_refs: list[Text] = Field(min_length=1)
+
+
+class EditShot(Contract):
+    voiceover: Text
+    visual: Text
+    on_screen_text: str
+    transition: Text
+    source_refs: list[Text]
+
+
 class GeneratedContent(Contract):
     story_angle: Text
     voiceover_script: Text
     claim_source_map: list[ClaimSource] = Field(min_length=1)
     visual_plan: list[VisualBeat] = Field(min_length=4, max_length=6)
+    x_post: XPost
+    edit_script: list[EditShot] = Field(min_length=4, max_length=12)
+
+
+class TimedShot(EditShot):
+    # Estimated from word count, not measured: real timing comes from the recorded or synthesized audio.
+    start_s: float
+    end_s: float
 
 
 class RunMetadata(Contract):
@@ -152,6 +173,7 @@ class RunMetadata(Contract):
 
 class SummarizerResult(Contract):
     content: GeneratedContent
+    video_edit_script: list[TimedShot]
     input: NewsInput
     provenance: Provenance
     metadata: RunMetadata

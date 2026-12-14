@@ -10,9 +10,9 @@ from .schemas import NewsInput
 
 TRANSPORT_INSTRUCTIONS = """Integration contract for Text Summarizer Agent:
 The original task and style rules above remain authoritative for content.
-Only the response serialization changes: return the four sections through the
-provided JSON schema, not Markdown. Python renders the original four Markdown
-sections for human review. story_angle is Story Angle; voiceover_script is ONLY
+Only the response serialization changes: return the sections through the
+provided JSON schema, not Markdown. Python renders the Markdown sections for
+human review. story_angle is Story Angle; voiceover_script is ONLY
 spoken words; claim_source_map is the claim/source table; visual_plan contains
 4-6 beats. Do not add other content, scores, or methodology.
 Use exact input fact/post IDs or provided URLs in claim_source_map.source_refs.
@@ -22,6 +22,9 @@ substring of voiceover_script. Clearly describe proposed diagrams as diagrams.
 No image/video bytes are supplied:
 even available paths are metadata only, not evidence that you have viewed them.
 Use only provided descriptions and text; do not invent what an image contains.
+x_post is the X Post and edit_script is the Video Edit Script described in the
+ADDITIONAL DELIVERABLES document; each edit_script voiceover must be an exact
+span of voiceover_script, and the spans in order must cover all of it.
 """
 
 
@@ -34,7 +37,7 @@ class Context:
 def build_context(news: NewsInput, root: Path | None = None) -> Context:
     root = Path(root) if root is not None else Path(__file__).parent
     paths = [
-        "prompts/system_prompt.md", "prompts/style_profile.md",
+        "prompts/system_prompt.md", "prompts/style_profile.md", "prompts/x_post_and_edit_script.md",
     ]
     documents, hashes = {}, {}
     for relative in paths:
@@ -47,6 +50,7 @@ def build_context(news: NewsInput, root: Path | None = None) -> Context:
     messages = [
         {"role": "system", "content": documents[paths[0]] + "\n\n" + TRANSPORT_INSTRUCTIONS},
         {"role": "developer", "content": "STYLE PROFILE (reusable):\n" + documents[paths[1]]},
+        {"role": "developer", "content": "ADDITIONAL DELIVERABLES:\n" + documents[paths[2]]},
         {"role": "user", "content": json.dumps(news.model_dump(mode="json"), ensure_ascii=False, allow_nan=False)},
     ]
     # A predictable size guard, not a tokenizer or a claim about a model's limits.

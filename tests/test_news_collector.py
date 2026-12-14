@@ -242,7 +242,8 @@ class XClientTests(unittest.TestCase):
     def test_shared_env_file_serves_both_modules(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env"
-            path.write_text("OPENAI_API_KEY=k\nOPENAI_MODEL=m\nX_BEARER_TOKEN=x\n", encoding="utf-8")
+            # The old OPENAI_* keys are still accepted (ignored) so an existing .env keeps parsing.
+            path.write_text("GEMINI_API_KEY=k\nGEMINI_MODEL=m\nOPENAI_API_KEY=old\nX_BEARER_TOKEN=x\n", encoding="utf-8")
             with patch.dict(os.environ, {}, clear=True):
                 self.assertEqual(Settings.from_env(path).model, "m")
                 self.assertEqual(XSettings.from_env(path).bearer_token, "x")

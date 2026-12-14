@@ -27,3 +27,9 @@ Thumbs.db
 
 # Trend Monitor local database (snapshots, triggers, post reads)
 state/
+
+# Frontend build output
+frontend/node_modules/
+frontend/.next/
+frontend/next-env.d.ts
+frontend/*.tsbuildinfo
