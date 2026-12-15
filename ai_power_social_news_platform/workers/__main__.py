@@ -9,12 +9,17 @@ Settings come from .env (written by db.setup): DATABASE_URL_ORCHESTRATOR,
 DATABASE_URL_COLLECTOR, DATABASE_URL_WRITER, X_BEARER_TOKEN, GEMINI_API_KEY and
 GEMINI_MODEL (writer: verification and the Text Summarizer), and optionally TRENDS_INTERVAL_MINUTES
 (default 30), TRENDS_WOEID (default 23424977, United States), DAILY_BUDGET_USD
-(default 5: X API dollars in any 24 h, Trends and post reads together).
+(default 5: X API dollars in any 24 h, Trends and post reads together), FFMPEG (path to
+ffmpeg.exe if it is not on PATH).
+
+The writer process also runs the studio on a thread of its own: the video step (fills Dreamina in
+the Edge window from open_x_browser.bat; the person clicks Generate) and publishing to X.
 """
 
 import argparse
 import logging
 import subprocess
+import threading
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -66,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     elif args.worker == "writer":
         from ..asset_collector import AssetGatherer
+        from ..asset_collector.video_review import GeminiVideoReviewer
         from ..evidence_provider.gemini_verifier import GeminiVerifier
         from ..text_summarizer import GeminiLLMClient, TextSummarizerAgent
         from .writer import Writer
@@ -73,7 +79,23 @@ def main(argv: list[str] | None = None) -> int:
         db = Database(setting("DATABASE_URL_WRITER", env))
         gemini = Settings.from_env(env)
         writer = Writer(db, GeminiVerifier(gemini), TextSummarizerAgent(GeminiLLMClient(gemini)),
-                        assets=AssetGatherer(), code_version=code_version())
+                        assets=AssetGatherer(), videos=GeminiVideoReviewer(gemini), code_version=code_version())
+        # Assets jobs on a thread of their own, with their own gatherer and browser, so post media
+        # shows up while verification is still running.
+        collector_of_assets = Writer(db, None, None, assets=AssetGatherer(),  # type: ignore[arg-type]
+                                     code_version=code_version())
+        poll = args.poll_seconds
+
+        def assets_loop() -> None:
+            while True:
+                try:
+                    collector_of_assets.run_assets_once()
+                except Exception as exc:   # e.g. the database restarting; try again next poll
+                    logging.getLogger("newsdesk.writer").warning("assets loop: %s", exc)
+                time.sleep(poll)
+
+        threading.Thread(target=assets_loop, name="assets", daemon=True).start()
+        threading.Thread(target=studio_loop(db, env, poll), name="studio", daemon=True).start()
         step = writer.run_once
     else:
         from ..news_collector.x_client import XClient
@@ -96,6 +118,44 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     finally:
         db.close()
+
+
+def studio_loop(db: Database, env, poll: float):
+    """The video step and publishing, on their own thread (they wait on the person for minutes)."""
+    from ..post_creator.agent import PostCreator
+    from ..post_creator.publisher import XWebPublisher
+    from ..post_creator.x_browser import PlaywrightXDriver
+    from ..video_maker.dreamina import find_ffmpeg, join_videos, make_video
+    from .studio import Studio
+
+    def ffmpeg() -> str:
+        return find_ffmpeg(setting("FFMPEG", env, None) or None)
+
+    def make(plan, **kw):
+        return make_video(plan, ffmpeg=ffmpeg(), **kw)
+
+    def join(paths, dest):
+        join_videos(ffmpeg(), paths, dest)
+
+    def no_prompt(message: str) -> str:
+        raise RuntimeError(f"the X window needs attention: {message.strip()}")
+
+    def driver():
+        return PlaywrightXDriver(ROOT / "state" / "x_browser_profile", cdp_url="http://127.0.0.1:9333",
+                                 pause=no_prompt)
+
+    publisher = XWebPublisher(driver, ROOT / "state" / "publish_log")
+    studio = Studio(db, make_video=make, join=join, publish=lambda draft, approval: PostCreator(publisher).run(draft, approval),
+                    code_version=code_version())
+
+    def loop() -> None:
+        while True:
+            try:
+                studio.run_once()
+            except Exception as exc:   # e.g. the database restarting; try again next poll
+                logging.getLogger("newsdesk.studio").warning("studio loop: %s", exc)
+            time.sleep(poll)
+    return loop
 
 
 if __name__ == "__main__":

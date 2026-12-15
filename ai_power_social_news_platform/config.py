@@ -14,6 +14,7 @@ ALLOWED_KEYS = frozenset({
     "DATABASE_URL_API", "DATABASE_URL_ORCHESTRATOR", "DATABASE_URL_COLLECTOR", "DATABASE_URL_WRITER",
     "REVIEWER_NAME",
     "TRENDS_INTERVAL_MINUTES", "TRENDS_WOEID", "DAILY_BUDGET_USD",
+    "FFMPEG",   # path to ffmpeg.exe when it is not on PATH (the video step fits files for Dreamina)
 })
 
 

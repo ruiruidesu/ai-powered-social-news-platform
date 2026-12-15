@@ -28,7 +28,8 @@ SERVICES = {
     "DATABASE_URL_API": ("newsdesk_api", ("news_reviewer",)),
     "DATABASE_URL_ORCHESTRATOR": ("newsdesk_orchestrator", ("news_orchestrator",)),
     "DATABASE_URL_COLLECTOR": ("newsdesk_collector", ("news_collector",)),
-    "DATABASE_URL_WRITER": ("newsdesk_writer", ("news_verifier", "news_writer")),
+    # the writer process also runs the studio thread: the video step (Dreamina) and publishing (X)
+    "DATABASE_URL_WRITER": ("newsdesk_writer", ("news_verifier", "news_writer", "news_renderer", "news_publisher")),
 }
 ROOT = Path(__file__).resolve().parents[2]
 

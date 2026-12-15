@@ -57,13 +57,13 @@ export const STATUS_LABELS: Record<StoryStatus, string> = {
   collected: "Collected",
   awaiting_selection: "Waiting for your picks",
   verifying: "Verifying",
-  verified: "Verified",
+  verified: "Verified: pick assets, then write",
   rejected: "Rejected",
   writing: "Writing",
-  written: "Written",
+  written: "Script ready: confirm it",
   rendering: "Making video",
   rendered: "Video made",
-  in_review: "Waiting for review",
+  in_review: "Final review",
   changes_requested: "Changes requested",
   approved: "Approved",
   publishing: "Publishing",
@@ -75,7 +75,7 @@ export const STATUS_LABELS: Record<StoryStatus, string> = {
 export type Tone = "neutral" | "info" | "good" | "bad" | "muted";
 
 export function statusTone(status: StoryStatus): Tone {
-  if (status === "awaiting_selection" || status === "in_review" || status === "verified") return "info";
+  if (status === "awaiting_selection" || status === "in_review" || status === "verified" || status === "written") return "info";
   if (status === "published" || status === "approved") return "good";
   if (status === "failed") return "bad";
   if (status === "abandoned" || status === "rejected") return "muted";

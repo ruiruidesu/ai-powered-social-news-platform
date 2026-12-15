@@ -8,9 +8,9 @@ import { usePoll } from "@/lib/usePoll";
 const LANES: { title: string; statuses: StoryStatus[]; agent: string }[] = [
   { title: "Collecting", statuses: ["collecting", "collected"], agent: "01 News Collector" },
   { title: "Your picks", statuses: ["awaiting_selection"], agent: "You" },
-  { title: "Verifying", statuses: ["verifying", "verified"], agent: "02 Evidence Provider" },
-  { title: "Writing & video", statuses: ["writing", "written", "rendering", "rendered", "changes_requested"], agent: "03 / 04 Summarizers" },
-  { title: "Review", statuses: ["in_review", "approved"], agent: "You" },
+  { title: "Verifying", statuses: ["verifying"], agent: "02 Evidence Provider" },
+  { title: "Writing & video", statuses: ["writing", "changes_requested", "rendering", "rendered"], agent: "03 / 04 Summarizers" },
+  { title: "Your call", statuses: ["verified", "written", "in_review", "approved"], agent: "You" },
   { title: "Publishing", statuses: ["publishing", "published"], agent: "05 Post Creator" },
   { title: "Needs you", statuses: ["failed"], agent: "Failed jobs" },
 ];

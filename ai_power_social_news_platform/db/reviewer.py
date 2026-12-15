@@ -4,6 +4,7 @@ Every human decision also writes an editorial_decisions row with what was
 shown at that moment, so later automation can be measured against it.
 """
 
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -216,17 +217,19 @@ class ReviewerStore:
             status = self._status(s, story_id)
             if status not in ("awaiting_selection", "verifying", "failed"):
                 raise Conflict(f"Verification can only be skipped before or during it, or after it failed (now {status}).")
+            picks = self._picks(s, story_id)
             s.sql("SELECT set_story_status(%(id)s, 'writing', %(by)s, %(note)s)", id=story_id, by=self.reviewer,
                   note=note or "verification skipped")
-            self._decide(s, "skip_verification", story_id=story_id, note=note, shown={"status": status})
+            self._decide(s, "skip_verification", story_id=story_id, note=note, shown={"status": status, "assets": picks})
 
     def continue_writing(self, story_id: int, note: str | None = None) -> None:
         """After reading the verdicts of a stopped story: write anyway, from the supported facts."""
         counts = self.verification(story_id)["counts"]
         with self.db.session() as s:
+            picks = self._picks(s, story_id)
             s.sql("SELECT set_story_status(%(id)s, 'writing', %(by)s, %(note)s)", id=story_id, by=self.reviewer,
                   note=note or "continued after reading the verdicts")
-            self._decide(s, "continue_writing", story_id=story_id, note=note, shown=counts)
+            self._decide(s, "continue_writing", story_id=story_id, note=note, shown={**counts, "assets": picks})
 
     def retry_writing(self, story_id: int) -> None:
         """After the write job died: write again from the same input (verified facts kept)."""
@@ -234,6 +237,7 @@ class ReviewerStore:
             status = self._status(s, story_id)
             if status != "failed":
                 raise Conflict(f"Only a failed story can be retried (now {status}).")
+            self._picks(s, story_id)
             s.sql("SELECT set_story_status(%(id)s, 'writing', %(by)s, %(note)s)", id=story_id, by=self.reviewer,
                   note=RETRY_WRITING)
             self._decide(s, "continue_writing", story_id=story_id, note=RETRY_WRITING, shown={"status": status})
@@ -249,11 +253,94 @@ class ReviewerStore:
         """Send the drafts back for a rewrite; the note goes to the writer model."""
         with self.db.session() as s:
             status = self._status(s, story_id)
-            if status != "in_review":
-                raise Conflict(f"Only drafts waiting for review can be sent back (now {status}).")
+            if status not in ("written", "in_review"):
+                raise Conflict(f"Only finished drafts can be sent back for a rewrite (now {status}).")
+            picks = self._picks(s, story_id)
             s.sql("SELECT set_story_status(%(id)s, 'changes_requested', %(by)s, %(note)s)", id=story_id,
                   by=self.reviewer, note=note or "rewrite requested")
-            self._decide(s, "request_changes", story_id=story_id, note=note, shown={"status": status})
+            self._decide(s, "request_changes", story_id=story_id, note=note, shown={"status": status, "assets": picks})
+
+    def start_creation(self, story_id: int, note: str | None = None) -> None:
+        """The editor confirms the script: creation (the video step) starts from these drafts."""
+        with self.db.session() as s:
+            status = self._status(s, story_id)
+            if status != "written":
+                raise Conflict(f"Creation starts from a finished script (now {status}).")
+            drafts = s.all("Q64_latest_drafts", story_id=story_id)
+            if not drafts:
+                raise Conflict("There are no drafts to create from yet.")
+            # What was confirmed, exactly: the artifacts and a hash of each.
+            shown = {"artifacts": {d["kind"]: {"id": d["id"], "sha256": hashlib.sha256(
+                json.dumps(d["content"], sort_keys=True, ensure_ascii=False).encode()).hexdigest()} for d in drafts},
+                     "write_run": drafts[0]["run_id"]}
+            s.sql("SELECT set_story_status(%(id)s, 'rendering', %(by)s, %(note)s)", id=story_id, by=self.reviewer,
+                  note=note or "script confirmed: start creation")
+            self._decide(s, "start_creation", story_id=story_id, note=note, shown=shown)
+
+    def back_to_script(self, story_id: int) -> None:
+        """Leave the video step and return to the confirmed-script gate (to rewrite or confirm again)."""
+        with self.db.session() as s:
+            status = self._status(s, story_id)
+            if status != "rendering":
+                raise Conflict(f"Only a story in the video step can go back to its script (now {status}).")
+            s.sql("SELECT set_story_status(%(id)s, 'written', %(by)s, %(note)s)", id=story_id, by=self.reviewer,
+                  note="back to the script")
+            self._decide(s, "back_to_script", story_id=story_id, shown={"status": status})
+
+    # ----- The video and publishing --------------------------------------------
+    def studio(self, story_id: int) -> dict[str, Any]:
+        """The video step and publishing: the render job's progress, the video, what was posted."""
+        self.story(story_id)
+        with self.db.session() as s:
+            render = s.one("Q67_latest_run", story_id=story_id, stage="render")
+            publish = s.one("Q67_latest_run", story_id=story_id, stage="publish")
+            video = s.one("Q87_latest_video", story_id=story_id)
+            posted = s.all("Q92_story_publications", story_id=story_id)
+        if video:
+            video = {**video, "file_url": f"/api/stories/{story_id}/video/{video['id']}"}
+        return {"render": render, "publish": publish, "video": video, "publications": posted}
+
+    def video_file(self, story_id: int, artifact_id: int) -> str:
+        with self.db.session() as s:
+            video = s.one("Q87_latest_video", story_id=story_id)
+        if video is None or video["id"] != artifact_id:
+            raise NotFound("No such video.")
+        return video["file_path"]
+
+    def approve_publish(self, story_id: int, note: str | None = None) -> None:
+        """The person watched the video and approves posting it, with the X post and its source replies."""
+        from ..workers.studio import draft_fingerprint, supporting_links
+
+        with self.db.session() as s:
+            status = self._status(s, story_id)
+            if status != "in_review":
+                raise Conflict(f"Only a finished video in final review can be published (now {status}).")
+            video = s.one("Q87_latest_video", story_id=story_id)
+            drafts = {d["kind"]: d for d in s.all("Q64_latest_drafts", story_id=story_id)}
+            post = drafts.get("social_post")
+            if video is None or post is None:
+                raise Conflict("There is no video or X post to publish.")
+            links = supporting_links(s.all("Q62_latest_verification", story_id=story_id))
+            draft_sha = draft_fingerprint(post["content"]["text"], video["file_sha256"], [l["url"] for l in links])
+            approval = s.one("Q88_insert_approval", story_id=story_id, reviewer=self.reviewer, draft_sha256=draft_sha,
+                             video_sha256=video["file_sha256"], note=note)["id"]
+            for artifact in (post["id"], video["id"]):
+                s.all("Q89_insert_approval_artifact", approval_id=approval, artifact_id=artifact)
+            s.sql("SELECT set_story_status(%(id)s, 'approved', %(by)s, %(note)s)", id=story_id, by=self.reviewer,
+                  note=note or "approved for publishing")
+            self._decide(s, "approve", story_id=story_id, note=note, shown={
+                "approval_id": approval, "post": post["content"]["text"], "video": video["id"],
+                "video_sha256": video["file_sha256"], "replies": [l["url"] for l in links]})
+
+    def render_again(self, story_id: int, note: str | None = None) -> None:
+        """Back to the video step from final review: the form is filled again for a new Generate."""
+        with self.db.session() as s:
+            status = self._status(s, story_id)
+            if status != "in_review":
+                raise Conflict(f"Only a video in final review can be made again (now {status}).")
+            s.sql("SELECT set_story_status(%(id)s, 'rendering', %(by)s, %(note)s)", id=story_id, by=self.reviewer,
+                  note=note or "make the video again")
+            self._decide(s, "render_again", story_id=story_id, note=note, shown={"status": status})
 
     # ----- Assets --------------------------------------------------------------
     def assets(self, story_id: int) -> list[dict[str, Any]]:
@@ -262,6 +349,25 @@ class ReviewerStore:
             rows = s.all("Q73_story_assets", story_id=story_id)
         return [{**r, "file_url": f"/api/assets/{r['id']}/file" if r["status"] == "ok" else None} for r in rows]
 
+    def asset_area(self, story_id: int) -> dict[str, Any]:
+        """The asset area: the assets, the pages listed for screenshots, and whether a pass is running."""
+        items = self.assets(story_id)
+        with self.db.session() as s:
+            targets = s.all("Q79_asset_targets", story_id=story_id)
+            run = s.one("Q80_assets_run", story_id=story_id)
+            checked = s.all("Q62_latest_verification", story_id=story_id)
+        backs: dict[int, list[dict[str, Any]]] = {}   # evidence id -> the claims it was cited for
+        for c in checked:
+            for e in c["evidence"]:
+                if e.get("id") is not None and e.get("stance") != "context":
+                    backs.setdefault(e["id"], []).append({"text": c["text"], "verdict": c["verdict"],
+                                                         "stance": e.get("stance")})
+        for item in items:
+            item["claims"] = backs.get(item["evidence_id"], []) if item["evidence_id"] else []
+        return {"items": items, "targets": targets, "run": run,
+                "collecting": run is not None and run["status"] in ("queued", "running"),
+                "picked": sum(1 for i in items if i["selected"] and i["status"] == "ok")}
+
     def asset(self, asset_id: int) -> dict[str, Any]:
         with self.db.session() as s:
             row = s.one("Q74_asset", asset_id=asset_id)
@@ -269,22 +375,99 @@ class ReviewerStore:
             raise NotFound(f"Asset {asset_id} not found.")
         return row
 
-    def add_upload(self, story_id: int, *, filename: str, mime: str, path: str, sha256: str, size: int) -> int | None:
-        """Record a file the person uploaded. Returns its id, or None if this story already has the same file."""
+    def select_asset(self, story_id: int, asset_id: int, selected: bool) -> None:
+        """Pick an asset for the video, or take it out again."""
+        with self.db.session() as s:
+            row = s.one("Q74_asset", asset_id=asset_id)
+            if row is None or row["story_id"] != story_id:
+                raise NotFound(f"Asset {asset_id} not found in story {story_id}.")
+            if s.one("Q81_select_asset", story_id=story_id, asset_id=asset_id, selected=selected,
+                     by=self.reviewer) is None:
+                raise Conflict("Only a collected asset can be picked.")
+            self._decide(s, "select_asset" if selected else "unselect_asset", story_id=story_id,
+                         shown={"asset_id": asset_id, "kind": row["kind"], "description": row["description"]})
+
+    def page_group(self, story_id: int, asset_id: int) -> list[dict[str, Any]]:
+        """A failed asset and the story's other failed assets of the same page (screenshot and quotes)."""
+        target = self.upload_target(story_id, asset_id)
+        if not target["source_url"]:
+            raise Conflict("This asset has no page address to open.")
+        with self.db.session() as s:
+            rows = s.all("Q73_story_assets", story_id=story_id)
+        return [r for r in rows if r["status"] == "failed" and r["source_url"] == target["source_url"]
+                and (r["id"] == asset_id or r["kind"] in ("page_shot", "page_quote"))]
+
+    def fill_failed(self, story_id: int, asset_id: int, *, path: str, mime: str, sha256: str, size: int,
+                    width: int | None, height: int | None, how: str) -> int:
+        """The editor's own capture or upload becomes the asset the robot could not make."""
+        target = self.upload_target(story_id, asset_id)
+        with self.db.session() as s:
+            row = s.one("Q82_fill_failed_asset", story_id=story_id, asset_id=asset_id, path=path, mime=mime,
+                        bytes=size, sha256=sha256, width=width, height=height, by=self.reviewer,
+                        description=f"{target['description']} ({how} by {self.reviewer})")
+        if row is None:
+            raise Conflict(f"Asset {asset_id} was filled already.")
+        return row["id"]
+
+    def record_capture(self, story_id: int, url: str, filled: list[int], missing: list[int]) -> None:
+        with self.db.session() as s:
+            self._decide(s, "capture_page", story_id=story_id,
+                         shown={"url": url, "filled": filled, "quotes_not_found": missing})
+
+    def collect_assets(self, story_id: int) -> bool:
+        """Queue an assets pass now. False if one is already queued or running."""
+        with self.db.session() as s:
+            status = self._status(s, story_id)
+            if status in ("collecting", "collected", "awaiting_selection", "abandoned", "published"):
+                raise Conflict(f"Assets are collected once the picked posts are confirmed (now {status}).")
+            return s.one("Q29_enqueue", story_id=story_id, stage="assets") is not None
+
+    def upload_target(self, story_id: int, asset_id: int) -> dict[str, Any]:
+        """The failed asset an upload stands in for (e.g. a page that showed the browser a bot check)."""
+        with self.db.session() as s:
+            row = s.one("Q74_asset", asset_id=asset_id)
+        if row is None or row["story_id"] != story_id:
+            raise NotFound(f"Asset {asset_id} not found in story {story_id}.")
+        if row["status"] != "failed":
+            raise Conflict(f"Asset {asset_id} was collected already; upload it as a new file instead.")
+        return row
+
+    def add_upload(self, story_id: int, *, filename: str, mime: str, path: str, sha256: str, size: int,
+                   for_asset: int | None = None) -> int | None:
+        """Record a file the person uploaded. Returns its id, or None if this story already has the same file.
+        for_asset: the failed asset it stands in for; the upload takes over its source and description."""
         self.story(story_id)
         name = re.sub(r"[\x00-\x1f]", "", filename).strip()[:200] or "upload"
+        if for_asset is not None:   # fills the failed asset in place: same source, same description
+            return self.fill_failed(story_id, for_asset, path=path, mime=mime, sha256=sha256, size=size,
+                                    width=None, height=None, how="uploaded")
+        description, attribution, source = f"Uploaded file “{name}”", f"uploaded by {self.reviewer}", None
         with self.db.session() as s:
-            row = s.one("Q75_insert_upload", story_id=story_id, attribution=f"uploaded by {self.reviewer}",
-                        description=f"Uploaded file “{name}”", path=path, mime=mime, bytes=size, sha256=sha256,
-                        created_by=self.reviewer)
+            row = s.one("Q75_insert_upload", story_id=story_id, attribution=attribution, description=description,
+                        source_url=source, path=path, mime=mime, bytes=size, sha256=sha256, created_by=self.reviewer)
         return row["id"] if row else None
 
     # ----- Pipeline ------------------------------------------------------------
+    def published(self) -> list[dict[str, Any]]:
+        with self.db.session() as s:
+            rows = s.all("Q94_published")
+        for r in rows:
+            r["video_url"] = f"/api/stories/{r['id']}/video/{r['video_id']}" if r["video_id"] else None
+        return rows
+
     def board(self) -> list[dict[str, Any]]:
         with self.db.session() as s:
             return s.all("Q23_board")
 
     # ----- helpers -------------------------------------------------------------
+    @staticmethod
+    def _picks(s, story_id: int) -> list[int]:
+        """The assets picked for the video; writing needs at least one."""
+        ids = [r["id"] for r in s.all("Q84_selected_assets", story_id=story_id)]
+        if not ids:
+            raise Conflict("Pick the assets for the video first (at least one), then start writing.")
+        return ids
+
     @staticmethod
     def _status(s, story_id: int) -> str:
         rows = s.sql("SELECT status::text AS status FROM stories WHERE id = %(id)s", id=story_id)

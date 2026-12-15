@@ -1,16 +1,22 @@
-"""Writer worker: runs `verify` and `write` jobs from the stage_runs queue.
+"""Writer worker: runs `verify`, `write` and `assets` jobs from the stage_runs queue.
 
 verify: Gemini with Google Search extracts the claims in the picked posts,
         checks them on the web and gives verdicts; cited pages are fetched
-        and hashed (see evidence_provider/gemini_verifier.py). The story moves
-        to `verified`; the orchestrator continues to writing only if nothing
-        is refuted and most claims are supported, otherwise the person decides.
-write : first collects the story's assets (post media, screenshots, quote
-        cards; see asset_collector/), then the Text Summarizer turns the picked
-        posts, plus the supported claims as facts when verification ran, into a
-        voiceover, an X post and a video edit script whose shots name the assets
-        to show, stored as artifacts. The story moves to `written`. A rewrite the
-        person asked for carries their note to the model.
+        and hashed (see evidence_provider/gemini_verifier.py). The same call
+        lists pages worth showing in the video (asset targets). The story moves
+        to `verified` and waits there: the person picks the assets for the
+        video, then starts writing.
+assets: collects what is missing (post media, post and page screenshots, links
+        in the posts, the verifier's list; see asset_collector/). Queued when the
+        posts are confirmed, again after verification, and on request; runs on
+        its own thread so it does not wait for verification.
+write : only from the assets the person picked. The AI first watches each picked
+        video it has not seen (asset_collector/video_review.py; stored with the
+        file's hash), then the Text Summarizer turns the picked posts, plus the
+        supported claims as facts when verification ran, into a voiceover, an X
+        post and a video edit script: every shot shows a picked asset, and a
+        video shot gives the seconds to use. The story moves to `written`. A
+        rewrite the person asked for carries their note to the model.
 
 The worker logs in as newsdesk_writer (news_verifier + news_writer). If the
 person moved the story on while a job waited (skipped verification), the job
@@ -21,16 +27,17 @@ import logging
 import socket
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from psycopg.types.json import Json
 
-from ..asset_collector import AssetGatherer, visual_assets
+from ..asset_collector import ASSET_ROOT, AssetGatherer, post_link_targets, visual_assets
 from ..asset_collector.gather import summary as asset_summary
 from ..db import Database
 from ..db.reviewer import RETRY_WRITING
 from ..evidence_provider.gemini_verifier import (
-    FetchedPage, SourcePost, VerifyReply, fetch_page, http_client, resolve_claims,
+    FetchedPage, SourcePost, VerifyReply, asset_targets, fetch_page, http_client, resolve_claims,
 )
 from ..text_summarizer.input_loader import prepare_news
 from ..text_summarizer.schemas import SummarizerResult
@@ -47,18 +54,25 @@ class Summarizer(Protocol):
     def run(self, news_input: Any) -> SummarizerResult: ...
 
 
+class VideoReviewer(Protocol):
+    def review(self, path: Path, mime: str, duration_s: float | None, context: str) -> Any: ...
+
+
 @dataclass(frozen=True)
 class WriterConfig:
     lease: str = "20 minutes"   # asset collection (up to ~6 min) plus a model call of a few minutes
+    assets_lease: str = "15 minutes"
 
 
 class Writer:
     def __init__(self, db: Database, verifier: Verifier, summarizer: Summarizer, config: WriterConfig = WriterConfig(),
                  *, fetch: Callable[[str], FetchedPage | None] | None = None, assets: AssetGatherer | None = None,
-                 worker: str | None = None, code_version: str | None = None) -> None:
+                 videos: VideoReviewer | None = None, worker: str | None = None,
+                 code_version: str | None = None) -> None:
         self.db, self.verifier, self.summarizer, self.config = db, verifier, summarizer, config
         self.fetch = fetch
         self.assets = assets
+        self.videos = videos
         self.worker = worker or f"writer@{socket.gethostname()}"
         self.code_version = code_version
 
@@ -73,6 +87,24 @@ class Writer:
                 self._run(stage, job)
                 done += 1
         return done
+
+    def run_assets_once(self) -> int:
+        """Run the queued assets jobs (the writer process does this on a thread of its own)."""
+        done = 0
+        while True:
+            with self.db.session() as s:
+                job = s.one("Q01_claim_next_job", worker=self.worker, lease=self.config.assets_lease, stage="assets")
+            if job is None:
+                return done
+            try:
+                self.gather_assets(job["story_id"])
+                with self.db.session() as s:
+                    s.one("Q27_succeed_run", run_id=job["id"], cost_usd=None, code_version=self.code_version)
+            except Exception as exc:
+                log.warning("assets job %s failed: %s", job["id"], exc)
+                with self.db.session() as s:
+                    s.all("Q26_fail_run", run_id=job["id"], error=f"{type(exc).__name__}: {exc}"[:500])
+            done += 1
 
     def _run(self, stage: str, job: dict[str, Any]) -> None:
         try:
@@ -146,6 +178,9 @@ class Writer:
                     s.all("Q60_insert_assessment_evidence", assessment_id=assessment, evidence_id=evidence_id,
                                stance=e.stance, quote=e.quote)
                 counts[c.verdict] += 1
+            for t in asset_targets(reply.output):   # pages worth showing, noted while searching
+                s.all("Q78_insert_asset_target", story_id=story_id, origin="asset_plan", x_post_id=None, run_id=run_id,
+                      **t)
             note = (f"{counts['supported']} supported, {counts['refuted']} refuted, "
                     f"{counts['not_enough_info']} not enough info"
                     + (f"; {len(reply.search_queries)} web searches" if reply.search_queries else ""))
@@ -163,10 +198,17 @@ class Writer:
             with self.db.session() as s:
                 rows = rows if rows is not None else s.all("Q54_selected_posts_raw", story_id=story_id)
                 checked = checked if checked is not None else s.all("Q62_latest_verification", story_id=story_id)
+                for t in post_link_targets(rows):
+                    s.all("Q78_insert_asset_target", story_id=story_id, **t)
+                targets = s.all("Q79_asset_targets", story_id=story_id)
                 media = s.all("Q70_story_media", story_id=story_id)
                 have = {r["source_key"] for r in s.all("Q71_asset_keys", story_id=story_id) if r["status"] == "ok"}
-            records = self.assets.gather(story_id, rows, media, checked, have)
-            with self.db.session() as s:
+            def store(record) -> None:   # each asset shows up on the story page as soon as it is made
+                with self.db.session() as s:
+                    s.all("Q72_upsert_asset", **record.params(story_id, self.assets.created_by))
+
+            records = self.assets.gather(story_id, rows, media, checked, have, targets, on_record=store)
+            with self.db.session() as s:   # again, for any that could not be stored right away (a no-op otherwise)
                 for r in records:
                     s.all("Q72_upsert_asset", **r.params(story_id, self.assets.created_by))
             line = asset_summary(records)
@@ -176,6 +218,26 @@ class Writer:
             return line
         log.info("assets: story %s: %s", story_id, line)
         return line
+
+    # ----- videos --------------------------------------------------------------
+    def review_videos(self, picked: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Have the AI watch each picked video it has not watched yet (or whose file changed)."""
+        out = []
+        for a in picked:
+            review = a.get("review") or {}
+            if (a["mime"] or "").startswith("video/") and review.get("sha256") != a["sha256"]:
+                if self.videos is None:
+                    raise RuntimeError("picked videos need the video review, which is not set up in this process")
+                log.info("write: the AI watches A%s", a["id"])
+                duration = a["duration_ms"] / 1000 if a.get("duration_ms") else None
+                root = self.assets.store.root if self.assets is not None else ASSET_ROOT
+                result = self.videos.review(root / a["path"], a["mime"], duration, a["description"])
+                review = result.as_json(a["sha256"])
+                with self.db.session() as s:
+                    s.one("Q83_set_asset_review", asset_id=a["id"], review=Json(review))
+                a = {**a, "review": review}
+            out.append(a)
+        return out
 
     # ----- write ---------------------------------------------------------------
     def _write(self, run_id: int, story_id: int) -> None:
@@ -195,11 +257,14 @@ class Writer:
             raise RuntimeError("no picked posts to write from")
         self.gather_assets(story_id, rows, checked)
         with self.db.session() as s:
-            stored = s.all("Q73_story_assets", story_id=story_id)
+            picked = s.all("Q84_selected_assets", story_id=story_id)
+        if not picked:
+            raise RuntimeError("no assets are picked for the video: pick them on the story page, then write again")
+        picked = self.review_videos(picked)
         news, fact_claims = build_news_input(
             story["title"], date.today().isoformat(), rows, checked,
             skipped_by=(entry.get("actor") or "editor") if skipped or not checked else None,
-            assets=visual_assets(stored), editor_note=(change or {}).get("note"))
+            assets=visual_assets(picked), editor_note=(change or {}).get("note"))
         result = self.summarizer.run(news)
         content = result.content
 
@@ -267,8 +332,9 @@ def build_news_input(topic: str, as_of: str, rows: list[dict[str, Any]], checked
         notes.append("What people online think, suspect or argue about is part of the story: use it when it makes the "
                      "story better, clearly framed as their view, not as fact.")
     if assets:
-        notes.append("Visual assets A... are real files collected for this story (post videos and photos, post and "
-                     "page screenshots, quote cards). Build the edit script's shots from them where they fit.")
+        notes.append("Visual assets A... are the real files the editor picked for this video (post videos and photos, "
+                     "screenshots of posts and of source pages). Every shot shows one of them; nothing is generated. "
+                     "For a video, pick the seconds from its segments.")
     if editor_note and editor_note.strip():
         notes.append(f"The editor asked for this rewrite: {editor_note.strip()}")
     news["facts"] = facts

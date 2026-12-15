@@ -29,19 +29,25 @@ class FakeVerifier:
             {"text": "SeattlePulse posted that police responded.", "kind": "attributed", "source_posts": ["P1"],
              "verdict": "supported", "rationale": "The post says it.", "evidence": []},
         ]
-        return VerifyReply(VerifyOutput.model_validate({"claims": claims}), "fake-model", "r", ["seattle police"], [])
+        ideas = [{"url": "https://www.seattle.gov/press/live", "kind": "page", "what": "The city's live updates page",
+                  "why": "Show the latest update.", "publisher": "City of Seattle"}]
+        return VerifyReply(VerifyOutput.model_validate({"claims": claims, "assets": ideas}), "fake-model", "r",
+                           ["seattle police"], [])
 
 
 class FakeGatherer:
     created_by = "writer"
+    store = type("Store", (), {"root": __import__("pathlib").Path("unused")})()   # the fake video reviewer reads no file
 
     def __init__(self):
-        self.calls, self.fail_video = [], True
+        self.calls, self.fail_video, self.targets, self.checked = [], True, [], []
 
-    def gather(self, story_id, posts, media, checked, have):
+    def gather(self, story_id, posts, media, checked, have, targets=(), on_record=None):
         from ai_power_social_news_platform.asset_collector import AssetRecord
 
         self.calls.append(set(have))
+        self.targets.append([t["url"] for t in targets])
+        self.checked.append(len(checked))
         out = []
         if "x_card:9001" not in have:
             out.append(AssetRecord("x_post_card", "x_card:9001", "@SeattlePulse on X", "Screenshot of the post",
@@ -51,6 +57,20 @@ class FakeGatherer:
                                 path="story-1/v.mp4", mime="video/mp4", bytes=99, sha256="f" * 64, duration_ms=12000)
             out.append(video.failed("download answered HTTP 403") if self.fail_video else video)
         return out
+
+
+class FakeVideoReviewer:
+    def __init__(self):
+        self.calls = []
+
+    def review(self, path, mime, duration_s, context):
+        from ai_power_social_news_platform.asset_collector.video_review import VideoReview
+
+        self.calls.append((path.name, mime, duration_s))
+        return VideoReview("Officers walk past the fountain.",
+                           [{"start_s": 0.0, "end_s": 6.0, "shows": "Officers at the fountain", "speech": None},
+                            {"start_s": 6.0, "end_s": 12.0, "shows": "Police tape", "speech": None}],
+                           "fake-video-model", {"prompt": 1200, "output": 80, "thinking": None})
 
 
 def fetch(url):
@@ -79,14 +99,21 @@ class VerifyWriteTests(unittest.TestCase):
         for db in (self.orch, self.coll_db, self.api, self.writer_db):
             db.close()
 
-    def writer(self, verifier=None, assets=None):
+    def writer(self, verifier=None, assets=None, videos=None):
         from ai_power_social_news_platform.text_summarizer import TextSummarizerAgent
         from ai_power_social_news_platform.workers.writer import Writer
         from test_text_summarizer import FakeLLM
 
         self.llm = FakeLLM()
         return Writer(self.writer_db, verifier or FakeVerifier(), TextSummarizerAgent(self.llm), fetch=fetch,
-                      assets=assets, code_version="test")
+                      assets=assets, videos=videos, code_version="test")
+
+    def pick(self, story_id) -> int:
+        """The editor's own screenshot, picked for the video (writing needs at least one picked asset)."""
+        asset_id = self.store.add_upload(story_id, filename="shot.png", mime="image/png", path="story-1/p.png",
+                                         sha256="9" * 64, size=5)
+        self.store.select_asset(story_id, asset_id, True)
+        return asset_id
 
     def tick(self):
         from datetime import timedelta
@@ -107,7 +134,9 @@ class VerifyWriteTests(unittest.TestCase):
     def status(self, story_id):
         return self.store.story(story_id)["status"]
 
-    def test_verified_story_is_written_and_waits_for_review(self) -> None:
+    def test_verified_story_waits_for_the_picks_then_is_written(self) -> None:
+        from ai_power_social_news_platform.db import Conflict
+
         story_id = self.picked_story()
         writer = self.writer()
         self.tick()
@@ -118,11 +147,17 @@ class VerifyWriteTests(unittest.TestCase):
         checks = sorted(e["source_check"] for c in v["claims"] for e in c["evidence"])
         self.assertEqual(checks, ["fetched", "x_post"])
 
-        self.assertEqual(self.tick()["writing"], 1)       # passes: continues on its own
+        self.assertEqual(self.tick()["writing"], 0)       # waits for the editor to pick the assets
+        self.assertEqual(self.status(story_id), "verified")
+        with self.assertRaises(Conflict):
+            self.store.continue_writing(story_id)         # nothing picked yet
+        self.pick(story_id)
+        self.store.continue_writing(story_id)
         self.tick()                                       # queue the write job
         writer.run_once()
         self.assertEqual(self.status(story_id), "written")
-        self.assertEqual(self.tick()["in_review"], 1)
+        self.tick()
+        self.assertEqual(self.status(story_id), "written")   # waits for the editor to confirm the script
         d = self.store.drafts(story_id)
         self.assertEqual(sorted(d["artifacts"]), ["edit_script", "social_post", "voiceover_script"])
         self.assertFalse(d["verification_skipped"])
@@ -144,6 +179,7 @@ class VerifyWriteTests(unittest.TestCase):
         self.assertEqual(self.tick()["writing"], 0)
         self.assertEqual(self.status(story_id), "verified")
         self.assertFalse(self.store.verification(story_id)["passes"])
+        self.pick(story_id)
         self.store.continue_writing(story_id)
         self.tick()
         writer.run_once()
@@ -153,6 +189,7 @@ class VerifyWriteTests(unittest.TestCase):
     def test_skip_while_verify_is_queued(self) -> None:
         story_id = self.picked_story()
         self.tick()                                   # verify job queued
+        self.pick(story_id)
         self.store.skip_verification(story_id, "breaking, write now")
         verifier = FakeVerifier()
         writer = self.writer(verifier)
@@ -164,7 +201,12 @@ class VerifyWriteTests(unittest.TestCase):
         self.assertEqual(self.tick()["failed"], 0)
 
     def test_skip_before_submitting(self) -> None:
+        from ai_power_social_news_platform.db import Conflict
+
         story_id = self.picked_story(submit=False)
+        with self.assertRaises(Conflict):
+            self.store.skip_verification(story_id)    # no asset picked for the video
+        self.pick(story_id)
         self.store.skip_verification(story_id)
         self.assertEqual(self.status(story_id), "writing")
         with self.api.session() as s:
@@ -188,35 +230,103 @@ class VerifyWriteTests(unittest.TestCase):
         self.assertEqual(self.tick()["jobs_queued"], 1)   # the old dead run does not block a new one
         self.assertEqual(self.tick()["failed"], 0)        # nor fail the story again
 
-    def test_assets_reach_the_writer_and_failed_ones_are_retried(self) -> None:
+    def test_only_picked_assets_reach_the_writer_and_videos_are_watched_once(self) -> None:
         import json
 
-        story_id = self.picked_story(submit=False)
+        from ai_power_social_news_platform.db import Conflict
+
+        story_id = self.picked_story()
+        gatherer, videos = FakeGatherer(), FakeVideoReviewer()
+        writer = self.writer(assets=gatherer, videos=videos)
+        self.tick()
+        writer.run_assets_once()                         # collected before writing: the editor sees them first
+        card, video = self.store.assets(story_id)
+        self.assertEqual([(a["kind"], a["status"], a["selected"]) for a in (card, video)],
+                         [("x_post_card", "ok", False), ("x_video", "failed", False)])   # nothing picked by default
+        with self.assertRaises(Conflict):
+            self.store.select_asset(story_id, video["id"], True)   # a failed one cannot be picked
+        self.store.select_asset(story_id, card["id"], True)
         self.store.skip_verification(story_id)
-        gatherer = FakeGatherer()
-        writer = self.writer(assets=gatherer)
         self.tick()
         writer.run_once()
-        assets = self.store.assets(story_id)
-        self.assertEqual([(a["kind"], a["status"]) for a in assets], [("x_post_card", "ok"), ("x_video", "failed")])
-        self.assertEqual(assets[0]["file_url"], f"/api/assets/{assets[0]['id']}/file")
+        self.assertEqual(self.status(story_id), "written")
         sent = json.loads(self.llm.contexts[-1].messages[-1]["content"])
-        self.assertEqual([v["id"] for v in sent["visual_assets"]], [f"A{assets[0]['id']}"])   # failed ones are not offered
+        self.assertEqual([(v["id"], v["picked"]) for v in sent["visual_assets"]], [(f"A{card['id']}", True)])
+        shots = self.store.drafts(story_id)["artifacts"]["edit_script"]["shots"]
+        self.assertTrue(all(s["source_refs"] == [f"A{card['id']}"] for s in shots))
 
-        gatherer.fail_video = False   # a rewrite tries the failed one again, keeps the good one
-        self.tick()
+        gatherer.fail_video = False                      # a rewrite tries the failed one again ...
         self.store.request_changes(story_id, "open on the video")
-        self.assertEqual(self.tick()["writing"], 1)
+        self.tick()
         self.tick()
         writer.run_once()
         self.assertEqual(gatherer.calls[-1], {"x_card:9001"})
-        assets = self.store.assets(story_id)
-        self.assertEqual([(a["kind"], a["status"]) for a in assets], [("x_post_card", "ok"), ("x_video", "ok")])
         sent = json.loads(self.llm.contexts[-1].messages[-1]["content"])
+        self.assertEqual(len(sent["visual_assets"]), 1)  # ... but only picked assets are used
         self.assertIn("The editor asked for this rewrite: open on the video", sent["source_notes"])
-        self.assertEqual(len(sent["visual_assets"]), 2)
-        self.assertEqual(self.status(story_id), "written")
-        self.assertTrue(self.store.drafts(story_id)["verification_skipped"])   # still from the posts only
+
+        video = self.store.assets(story_id)[1]           # pick the video: the AI watches it once
+        self.store.select_asset(story_id, video["id"], True)
+        for _ in range(2):
+            self.store.request_changes(story_id, "again")
+            self.tick()
+            self.tick()
+            writer.run_once()
+        self.assertEqual(videos.calls, [("v.mp4", "video/mp4", 12.0)])
+        sent = json.loads(self.llm.contexts[-1].messages[-1]["content"])
+        clip_video = next(v for v in sent["visual_assets"] if v["kind"] == "video")
+        self.assertEqual((clip_video["duration_s"], clip_video["segments"][1]["shows"]), (12.0, "Police tape"))
+        shots = self.store.drafts(story_id)["artifacts"]["edit_script"]["shots"]
+        self.assertTrue(any(s["clip"] and s["clip"]["asset"] == f"A{video['id']}" for s in shots))
+        with self.api.session() as s:
+            kinds = [r["kind"] for r in s.sql("SELECT kind FROM editorial_decisions WHERE kind LIKE '%%select_asset'")]
+        self.assertEqual(kinds, ["select_asset", "select_asset"])
+
+    def test_assets_start_with_the_picks_and_come_again_after_verification(self) -> None:
+        story_id = self.picked_story()                       # posts confirmed: verifying
+        gatherer = FakeGatherer()
+        writer = self.writer(assets=gatherer)
+        self.tick()
+        with self.api.session() as s:
+            queued = sorted(r["stage"] for r in s.sql(
+                "SELECT stage::text FROM stage_runs WHERE story_id = %(id)s AND status = 'queued'", id=story_id))
+        self.assertEqual(queued, ["assets", "verify"])        # side by side
+        self.assertEqual(writer.run_assets_once(), 1)
+        self.assertEqual((gatherer.checked, gatherer.targets), ([0], [[]]))   # post material, before any verdict
+        self.assertEqual(len(self.store.assets(story_id)), 2)
+        self.assertEqual(self.tick()["jobs_queued"], 0)       # nothing new to collect yet
+
+        writer.run_once()                                     # verify: the verifier's asset list is kept
+        with self.api.session() as s:
+            [t] = s.sql("SELECT origin, url, what FROM asset_targets WHERE story_id = %(id)s", id=story_id)
+        self.assertEqual((t["origin"], t["url"]), ("asset_plan", "https://www.seattle.gov/press/live"))
+        self.tick()                                           # a verification finished: another pass
+        self.assertEqual(writer.run_assets_once(), 1)
+        self.assertEqual(gatherer.targets[-1], ["https://www.seattle.gov/press/live"])
+        self.assertEqual(gatherer.checked[-1], 2)          # both checked claims reach the gatherer
+
+        self.assertTrue(self.store.collect_assets(story_id))  # the button
+        self.assertFalse(self.store.collect_assets(story_id))  # already queued
+
+        failed = next(a for a in self.store.assets(story_id) if a["status"] == "failed")
+        new = self.store.add_upload(story_id, filename="mine.mp4", mime="video/mp4", path="story-1/m.mp4",
+                                    sha256="c" * 64, size=9, for_asset=failed["id"])
+        self.assertEqual(new, failed["id"])                 # filled in place
+        filled = next(a for a in self.store.assets(story_id) if a["id"] == new)
+        self.assertEqual((filled["status"], filled["kind"], filled["attribution"], filled["created_by"]),
+                         ("ok", "x_video", failed["attribution"], "Rui"))
+        self.assertEqual(filled["description"], "Video 12s from the post (uploaded by Rui)")
+
+    def test_assets_wait_for_confirmed_picks(self) -> None:
+        from ai_power_social_news_platform.db import Conflict
+
+        story_id = self.picked_story(submit=False)
+        with self.assertRaises(Conflict):
+            self.store.collect_assets(story_id)
+        self.tick()
+        with self.api.session() as s:
+            n = s.sql("SELECT count(*) AS n FROM stage_runs WHERE story_id = %(id)s AND stage = 'assets'", id=story_id)
+        self.assertEqual(n[0]["n"], 0)
 
     def test_upload_is_recorded_once(self) -> None:
         story_id = self.picked_story(submit=False)
@@ -229,7 +339,30 @@ class VerifyWriteTests(unittest.TestCase):
         [a] = self.store.assets(story_id)
         self.assertEqual((a["kind"], a["created_by"], a["description"]), ("upload", "Rui", "Uploaded file “shot.png”"))
 
-    def test_only_drafts_in_review_can_be_sent_back(self) -> None:
+    def test_confirming_the_script_starts_creation(self) -> None:
+        from ai_power_social_news_platform.db import Conflict
+
+        story_id = self.picked_story(submit=False)
+        with self.assertRaises(Conflict):
+            self.store.start_creation(story_id)             # no script yet
+        self.pick(story_id)
+        self.store.skip_verification(story_id)
+        writer = self.writer()
+        self.tick()
+        writer.run_once()
+        self.store.start_creation(story_id, "looks good")
+        self.assertEqual(self.status(story_id), "rendering")
+        self.assertEqual(self.tick()["jobs_queued"], 1)     # the render job (the studio fills Dreamina)
+        with self.api.session() as s:
+            [d] = s.sql("SELECT note, shown FROM editorial_decisions WHERE kind = 'start_creation'")
+        self.assertEqual(d["note"], "looks good")
+        self.assertEqual(sorted(d["shown"]["artifacts"]), ["edit_script", "social_post", "voiceover_script"])
+        self.store.back_to_script(story_id)
+        self.assertEqual(self.status(story_id), "written")
+        self.store.request_changes(story_id, "shorter")      # a rewrite straight from the script gate
+        self.assertEqual(self.tick()["writing"], 1)
+
+    def test_only_finished_drafts_can_be_sent_back(self) -> None:
         from ai_power_social_news_platform.db import Conflict
 
         story_id = self.picked_story()

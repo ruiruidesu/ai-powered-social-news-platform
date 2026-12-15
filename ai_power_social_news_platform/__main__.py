@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Saved: {output_dir.resolve()}")
         print(f"Voiceover words: {result.metadata.word_count} | Human review required; audio duration not verified.")
         if not result.metadata.word_count_in_target:
-            print("Word count is outside the 85–95 target; review before use. No automatic rewrite performed.")
+            print("Word count is outside the 90–180 target; review before use. No automatic rewrite performed.")
         return 0
     except (ValueError, OSError, LLMError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

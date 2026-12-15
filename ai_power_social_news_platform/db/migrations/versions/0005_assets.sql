@@ -19,7 +19,7 @@ CREATE TABLE assets (
   attribution  text        NOT NULL,   -- who made the original
   description  text        NOT NULL,   -- what it shows, for the person and the writer model
   quote        text,                   -- the highlighted / quoted line (page_quote, quote_card)
-  path         text        CHECK (path !~ '(^/|\.\.|\)'),   -- relative to state/assets/
+  path         text        CHECK (path !~ '(^/|\.\.|\\)'),   -- relative to state/assets/
   mime         text,
   bytes        bigint      CHECK (bytes > 0),
   sha256       text        CHECK (sha256 ~ '^[0-9a-f]{64}$'),

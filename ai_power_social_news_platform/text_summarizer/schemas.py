@@ -50,6 +50,14 @@ class Post(Contract):
         return check_url(value) if value is not None else None
 
 
+class VideoSegment(Contract):
+    """A stretch of a video and what is on screen (and said) in it, as the AI saw it."""
+    start_s: float = Field(ge=0)
+    end_s: float = Field(gt=0)
+    shows: Text
+    speech: str | None = None
+
+
 class VisualAsset(Contract):
     id: Identifier
     kind: Literal["image", "video", "source"]
@@ -58,6 +66,10 @@ class VisualAsset(Contract):
     url: str | None = None
     description: str | None = None
     availability: Literal["available", "missing", "unverified"] = "unverified"
+    # Picked by the editor for this video: then every shot shows a picked asset and a video shot gives its clip.
+    picked: bool = False
+    duration_s: float | None = Field(default=None, gt=0)    # videos
+    segments: list[VideoSegment] = Field(default_factory=list)   # videos the AI watched
 
     @field_validator("url")
     @classmethod
@@ -136,12 +148,20 @@ class XPost(Contract):
     source_refs: list[Text] = Field(min_length=1)
 
 
+class Clip(Contract):
+    """The seconds of a video asset a shot uses."""
+    asset: Text
+    start_s: float
+    end_s: float
+
+
 class EditShot(Contract):
     voiceover: Text
     visual: Text
     on_screen_text: str
     transition: Text
     source_refs: list[Text]
+    clip: Clip | None = None
 
 
 class GeneratedContent(Contract):

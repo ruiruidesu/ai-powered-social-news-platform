@@ -7,11 +7,14 @@ from pathlib import Path
 from .context_loader import build_context
 from .input_loader import prepare_news
 from .llm_client import GeminiLLMClient
-from .schemas import GeneratedContent, NewsInput, PreparedNews, RunMetadata, SummarizerResult, TimedShot
+from .schemas import (
+    EditShot, GeneratedContent, NewsInput, PreparedNews, RunMetadata, SummarizerResult, TimedShot, VisualAsset,
+)
 
 WORD = re.compile(r"[A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*")
-# The 85-95 word target is written for a 30-second read, so about 3 words a second.
+# Videos run 30 to 60 seconds at about 3 spoken words a second, so 90 to 180 words.
 WORDS_PER_SECOND = 3.0
+WORD_TARGET = (90, 180)
 X_POST_MAX_CHARS = 280
 
 
@@ -41,6 +44,8 @@ def validate_content(content: GeneratedContent, news: NewsInput) -> None:
     if not set(post.source_refs) <= evidence:
         raise ValueError("X post cites an unknown source reference.")
     # Edit script shots must be the voiceover itself, cut into consecutive spans in order.
+    assets = {a.id: a for a in news.visual_assets
+              if a.picked and a.availability != "missing" and a.kind in ("image", "video")}
     position, script = 0, content.voiceover_script
     for shot in content.edit_script:
         found = script.find(shot.voiceover, position)
@@ -48,9 +53,31 @@ def validate_content(content: GeneratedContent, news: NewsInput) -> None:
             raise ValueError("Edit script shots must cover the voiceover in order with exact, consecutive spans.")
         if not shot.visual.strip() or not set(shot.source_refs) <= visuals:
             raise ValueError("Edit script contains a blank visual or an unknown/unavailable source reference.")
+        check_shot_assets(shot, assets)
         position = found + len(shot.voiceover)
     if script[position:].strip():
         raise ValueError("Edit script shots stop before the end of the voiceover.")
+
+
+def check_shot_assets(shot: EditShot, assets: dict[str, VisualAsset]) -> None:
+    """With assets picked by the editor, every shot shows one (nothing generated), and a video shot names its seconds."""
+    if not assets:
+        return
+    shown = [ref for ref in shot.source_refs if ref in assets]
+    if not shown:
+        raise ValueError("Every edit script shot must show one of the supplied visual assets.")
+    videos = [ref for ref in shown if assets[ref].kind == "video"]
+    clip = shot.clip
+    if not videos:
+        if clip is not None:
+            raise ValueError("A shot's clip must name a video asset the shot shows.")
+        return
+    if clip is None or clip.asset not in videos:
+        raise ValueError("A shot that shows a video must give the clip (which seconds of that video).")
+    video = assets[clip.asset]
+    length = video.duration_s or max((seg.end_s for seg in video.segments), default=None)
+    if clip.start_s < 0 or clip.end_s - clip.start_s < 0.5 or (length is not None and clip.end_s > length + 0.5):
+        raise ValueError(f"Clip {clip.asset} {clip.start_s}-{clip.end_s} s is outside the video or too short.")
 
 
 def estimate_timeline(content: GeneratedContent) -> list[TimedShot]:
@@ -88,6 +115,6 @@ class TextSummarizerAgent:
             metadata=RunMetadata(
                 model=reply.model, response_id=reply.response_id,
                 generated_at=datetime.now(timezone.utc), context_sha256=context.hashes,
-                word_count=len(words), word_count_in_target=85 <= len(words) <= 95,
+                word_count=len(words), word_count_in_target=WORD_TARGET[0] <= len(words) <= WORD_TARGET[1],
             ),
         )

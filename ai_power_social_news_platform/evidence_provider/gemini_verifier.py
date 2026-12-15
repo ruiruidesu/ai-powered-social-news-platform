@@ -30,6 +30,7 @@ from ..text_summarizer.llm_client import LLMError, billing_hint
 PROMPT = Path(__file__).with_name("prompts") / "verify_prompt.md"
 MAX_CLAIMS = 8
 MAX_EVIDENCE = 4
+MAX_ASSET_IDEAS = 8
 MAX_PAGE_BYTES = 3_000_000
 
 
@@ -54,8 +55,18 @@ class CheckedClaim(_Model):
     evidence: list[CitedPage] = Field(max_length=MAX_EVIDENCE)
 
 
+class AssetIdea(_Model):
+    """A page worth showing in the video, noted while searching (not evidence)."""
+    url: str
+    kind: Literal["page", "video", "image", "document"]
+    what: str
+    why: str
+    publisher: str
+
+
 class VerifyOutput(_Model):
     claims: list[CheckedClaim] = Field(min_length=1, max_length=MAX_CLAIMS)
+    assets: list[AssetIdea] = Field(default_factory=list, max_length=MAX_ASSET_IDEAS)
 
 
 @dataclass(frozen=True)
@@ -185,7 +196,26 @@ def parse_output(text: str) -> VerifyOutput:
     for c in claims:
         c["text"] = c["text"].strip()
         c["evidence"] = (c.get("evidence") or [])[:MAX_EVIDENCE]
-    return VerifyOutput.model_validate({**data, "claims": claims})
+    ideas = [a for a in (data.get("assets") or []) if isinstance(a, dict) and isinstance(a.get("url"), str)
+             and isinstance(a.get("what"), str) and a["what"].strip()][:MAX_ASSET_IDEAS]
+    return VerifyOutput.model_validate({**data, "claims": claims, "assets": ideas})
+
+
+def asset_targets(output: VerifyOutput) -> list[dict[str, str]]:
+    """The asset list as rows for asset_targets: public web pages only (X and Reddit are not screenshotted)."""
+    rows, seen = [], set()
+    for idea in output.assets:
+        url = idea.url.strip()
+        host = (urlsplit(url).hostname or "").lower()
+        if not public_http_url(url) or host.endswith(("x.com", "twitter.com", "reddit.com", "t.co")):
+            continue
+        key = canonical_url(url)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({"url": key, "kind": idea.kind, "what": idea.what.strip()[:300],
+                     "why": idea.why.strip()[:500] or None, "publisher": idea.publisher.strip()[:200] or None})
+    return rows
 
 
 def strip_fence(text: str) -> str:

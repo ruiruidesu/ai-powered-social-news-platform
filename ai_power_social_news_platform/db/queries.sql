@@ -25,7 +25,8 @@ WITH expired AS (
   RETURNING story_id, stage, attempt, params)
 INSERT INTO stage_runs (story_id, stage, attempt, run_after, status, finished_at, error, params)
 SELECT story_id, stage, attempt + 1,
-       now() + (interval '1 minute' * power(4, attempt)),
+       -- a dead run is dated now: a future date would block the person's retry (Q28 counts runs since then)
+       CASE WHEN attempt + 1 > 4 THEN now() ELSE now() + (interval '1 minute' * power(4, attempt)) END,
        CASE WHEN attempt + 1 > 4 THEN 'dead'::run_status ELSE 'queued' END,
        CASE WHEN attempt + 1 > 4 THEN now() END,
        CASE WHEN attempt + 1 > 4 THEN 'gave up after 4 attempts' END, params
@@ -228,7 +229,8 @@ WITH failed AS (
   RETURNING story_id, stage, attempt, params)
 INSERT INTO stage_runs (story_id, stage, attempt, run_after, status, finished_at, error, params)
 SELECT story_id, stage, attempt + 1,
-       now() + (interval '1 minute' * power(4, attempt)),
+       -- a dead run is dated now: a future date would block the person's retry (Q28 counts runs since then)
+       CASE WHEN attempt + 1 > 4 THEN now() ELSE now() + (interval '1 minute' * power(4, attempt)) END,
        CASE WHEN attempt + 1 > 4 THEN 'dead'::run_status ELSE 'queued' END,
        CASE WHEN attempt + 1 > 4 THEN now() END,
        CASE WHEN attempt + 1 > 4 THEN 'gave up after 4 attempts' END, params
@@ -297,6 +299,8 @@ SELECT
   (SELECT count(*) FROM stories WHERE status IN ('collecting', 'collected', 'verifying', 'verified', 'writing',
       'written', 'rendering', 'rendered', 'in_review', 'changes_requested', 'approved', 'publishing')) AS in_progress,
   (SELECT count(*) FROM stories WHERE status = 'failed') AS failed,
+  (SELECT count(*) FROM stories WHERE status IN ('verified', 'written', 'rendering', 'in_review')) AS needs_review,
+  (SELECT count(*) FROM stories WHERE status = 'published') AS published,
   (SELECT count(*) FROM story_events WHERE to_status = 'published' AND at > date_trunc('day', now())) AS published_today,
   (SELECT coalesce(sum(returned + referenced), 0) FROM collections WHERE requested_at > now() - interval '24 hours') AS post_reads_24h,
   (SELECT coalesce(sum(cost_usd), 0) FROM stage_runs WHERE status = 'succeeded' AND finished_at > now() - interval '24 hours') AS spend_24h;
@@ -488,7 +492,7 @@ SELECT s.id,
 -- The artifacts of the story's newest successful write run.
 SELECT a.id, a.kind::text AS kind, a.content, a.created_at, r.model, r.id AS run_id
   FROM artifacts a JOIN stage_runs r ON r.id = a.stage_run_id
- WHERE a.stage_run_id = (SELECT max(stage_run_id) FROM artifacts WHERE story_id = %(story_id)s)
+ WHERE a.stage_run_id = (SELECT max(stage_run_id) FROM artifacts WHERE story_id = %(story_id)s AND kind <> 'video')
  ORDER BY a.id;
 
 -- name: Q65_insert_artifact
@@ -503,6 +507,7 @@ ON CONFLICT DO NOTHING;
 -- name: Q67_latest_run
 -- The newest run of one stage for a story: what the page shows while it works or fails.
 SELECT r.id, r.status::text AS status, r.attempt, r.error, r.run_after, r.started_at, r.finished_at, r.model,
+       r.progress,
        (SELECT f.error FROM stage_runs f WHERE f.story_id = r.story_id AND f.stage = r.stage
            AND f.status = 'failed' ORDER BY f.id DESC LIMIT 1) AS last_error
   FROM stage_runs r WHERE r.story_id = %(story_id)s AND r.stage = %(stage)s
@@ -534,9 +539,9 @@ SELECT source_key, status FROM assets WHERE story_id = %(story_id)s;
 
 -- name: Q72_upsert_asset
 -- New asset, or a new try at one that failed before. A good one is never replaced.
-INSERT INTO assets (story_id, kind, source_key, status, error, x_post_id, evidence_id, source_url, attribution,
-                    description, quote, path, mime, bytes, sha256, width, height, duration_ms, created_by)
-VALUES (%(story_id)s, %(kind)s, %(source_key)s, %(status)s, %(error)s, %(x_post_id)s, %(evidence_id)s,
+INSERT INTO assets (story_id, kind, source_key, status, error, x_post_id, evidence_id, target_id, source_url,
+                    attribution, description, quote, path, mime, bytes, sha256, width, height, duration_ms, created_by)
+VALUES (%(story_id)s, %(kind)s, %(source_key)s, %(status)s, %(error)s, %(x_post_id)s, %(evidence_id)s, %(target_id)s,
         %(source_url)s, %(attribution)s, %(description)s, %(quote)s, %(path)s, %(mime)s, %(bytes)s, %(sha256)s,
         %(width)s, %(height)s, %(duration_ms)s, %(created_by)s)
 ON CONFLICT (story_id, source_key) DO UPDATE
@@ -548,18 +553,25 @@ ON CONFLICT (story_id, source_key) DO UPDATE
 RETURNING id;
 
 -- name: Q73_story_assets
-SELECT id, kind, source_key, status, error, x_post_id, evidence_id, source_url, attribution, description, quote,
-       path, mime, bytes, width, height, duration_ms, created_by, created_at
-  FROM assets WHERE story_id = %(story_id)s ORDER BY id;
+SELECT a.id, a.kind, a.source_key, a.status, a.error, a.x_post_id, a.evidence_id, a.target_id, a.source_url,
+       a.attribution, a.description, a.quote, a.path, a.mime, a.bytes, a.width, a.height, a.duration_ms,
+       a.sha256, a.created_by, a.created_at, a.selected, a.selected_by, a.selected_at, a.review,
+       t.origin AS target_origin, t.kind AS target_kind, t.what AS target_what, t.why AS target_why
+  FROM assets a LEFT JOIN asset_targets t ON t.id = a.target_id
+ WHERE a.story_id = %(story_id)s ORDER BY a.id;
 
 -- name: Q74_asset
-SELECT id, story_id, kind, status, path, mime, attribution FROM assets WHERE id = %(asset_id)s;
+SELECT id, story_id, kind, status, path, mime, attribution, description, source_url, evidence_id, quote,
+       target_id, selected FROM assets
+ WHERE id = %(asset_id)s;
 
 -- name: Q75_insert_upload
 -- A file the person uploaded; the same file twice is one asset.
-INSERT INTO assets (story_id, kind, source_key, status, attribution, description, path, mime, bytes, sha256, created_by)
-VALUES (%(story_id)s, 'upload', 'upload:' || %(sha256)s, 'ok', %(attribution)s, %(description)s, %(path)s, %(mime)s,
-        %(bytes)s, %(sha256)s, %(created_by)s)
+-- source_url: the page it is a screenshot of, when the person uploads it for an asset that failed.
+INSERT INTO assets (story_id, kind, source_key, status, attribution, description, source_url, path, mime, bytes, sha256,
+                    created_by)
+VALUES (%(story_id)s, 'upload', 'upload:' || %(sha256)s, 'ok', %(attribution)s, %(description)s, %(source_url)s,
+        %(path)s, %(mime)s, %(bytes)s, %(sha256)s, %(created_by)s)
 ON CONFLICT (story_id, source_key) DO NOTHING
 RETURNING id;
 
@@ -568,3 +580,125 @@ RETURNING id;
 SELECT note, decided_by, decided_at FROM editorial_decisions
  WHERE story_id = %(story_id)s AND kind = 'request_changes'
  ORDER BY id DESC LIMIT 1;
+
+-- name: Q77_stories_needing_assets
+-- Stories whose material changed since their last assets run: the person confirmed the
+-- picked posts (the story entered verifying or writing) or a verification finished.
+SELECT s.id FROM stories s
+ WHERE s.status IN ('verifying', 'verified', 'writing', 'written', 'rendering', 'rendered', 'in_review',
+                    'changes_requested', 'failed')
+   AND EXISTS (SELECT 1 FROM story_posts p WHERE p.story_id = s.id AND p.selection = 'selected')
+   AND NOT EXISTS (
+     SELECT 1 FROM stage_runs r WHERE r.story_id = s.id AND r.stage = 'assets'
+        AND r.status IN ('queued', 'running', 'succeeded', 'dead')
+        AND r.run_after >= greatest(
+              (SELECT max(e.at) FROM story_events e WHERE e.story_id = s.id AND e.to_status IN ('verifying', 'writing')),
+              (SELECT max(v.finished_at) FROM stage_runs v WHERE v.story_id = s.id AND v.stage = 'verify'
+                  AND v.status = 'succeeded'),
+              '-infinity'::timestamptz))
+ ORDER BY s.id;
+
+-- name: Q78_insert_asset_target
+-- The first mention of a page wins; the same page found again is a no-op.
+INSERT INTO asset_targets (story_id, url, origin, kind, what, why, publisher, x_post_id, run_id)
+VALUES (%(story_id)s, %(url)s, %(origin)s, %(kind)s, %(what)s, %(why)s, %(publisher)s, %(x_post_id)s, %(run_id)s)
+ON CONFLICT (story_id, url) DO NOTHING
+RETURNING id;
+
+-- name: Q79_asset_targets
+SELECT id, url, origin, kind, what, why, publisher, x_post_id FROM asset_targets
+ WHERE story_id = %(story_id)s ORDER BY id;
+
+-- name: Q80_assets_run
+-- The story's newest assets job (live or finished), for "collecting…" on the story page.
+SELECT status::text AS status, run_after, started_at, finished_at FROM stage_runs
+ WHERE story_id = %(story_id)s AND stage = 'assets'
+ ORDER BY id DESC LIMIT 1;
+
+-- name: Q81_select_asset
+-- The editor's pick for the video. Only a collected asset can be picked.
+UPDATE assets SET selected = %(selected)s, selected_by = %(by)s, selected_at = now()
+ WHERE id = %(asset_id)s AND story_id = %(story_id)s AND status = 'ok'
+RETURNING id;
+
+-- name: Q82_fill_failed_asset
+-- The editor's own capture or upload in place of an asset the robot could not make.
+UPDATE assets SET status = 'ok', error = NULL, path = %(path)s, mime = %(mime)s, bytes = %(bytes)s,
+       sha256 = %(sha256)s, width = %(width)s, height = %(height)s, duration_ms = NULL,
+       description = %(description)s, created_by = %(by)s, created_at = now()
+ WHERE id = %(asset_id)s AND story_id = %(story_id)s AND status = 'failed'
+RETURNING id;
+
+-- name: Q83_set_asset_review
+-- What the AI saw in a video (segments with times), for the edit script.
+UPDATE assets SET review = %(review)s WHERE id = %(asset_id)s RETURNING id;
+
+-- name: Q84_selected_assets
+-- The assets the editor picked for the video.
+SELECT id, kind, status, x_post_id, source_url, attribution, description, quote, path, mime, sha256,
+       width, height, duration_ms, review
+  FROM assets WHERE story_id = %(story_id)s AND selected AND status = 'ok' ORDER BY id;
+
+-- name: Q85_run_progress
+-- A running job says what it is doing and keeps its lease (the video step waits on the person).
+UPDATE stage_runs SET progress = %(progress)s, lease_expires_at = now() + %(lease)s::interval
+ WHERE id = %(run_id)s AND status = 'running'
+RETURNING id;
+
+-- name: Q93_entered_status
+-- The event that put the story in its status now: one visit to a step (retries within it share it).
+SELECT max(id) AS event_id FROM story_events WHERE story_id = %(story_id)s AND to_status = %(status)s::story_status;
+
+-- name: Q94_published
+-- Every published story: the main post, its source replies and the video that was approved.
+SELECT s.id, s.title, p.url, p.text, p.x_post_id, p.confirmed_at,
+       (SELECT count(*) FROM publications r WHERE r.approval_id = p.approval_id AND r.position > 0) AS replies,
+       (SELECT a.id FROM approval_artifacts aa JOIN artifacts a ON a.id = aa.artifact_id
+         WHERE aa.approval_id = p.approval_id AND a.kind = 'video') AS video_id,
+       ap.reviewer
+  FROM stories s
+  JOIN LATERAL (SELECT * FROM publications x WHERE x.story_id = s.id AND x.position = 0 AND x.status = 'done'
+                 ORDER BY x.id DESC LIMIT 1) p ON true
+  JOIN approvals ap ON ap.id = p.approval_id
+ WHERE s.status = 'published'
+ ORDER BY p.confirmed_at DESC;
+
+-- name: Q86_insert_file_artifact
+INSERT INTO artifacts (story_id, kind, stage_run_id, file_path, file_sha256, duration_s)
+VALUES (%(story_id)s, %(kind)s, %(run_id)s, %(path)s, %(sha256)s, %(duration_s)s) RETURNING id;
+
+-- name: Q87_latest_video
+SELECT a.id, a.file_path, a.file_sha256, a.duration_s, a.created_at, a.stage_run_id, r.progress
+  FROM artifacts a JOIN stage_runs r ON r.id = a.stage_run_id
+ WHERE a.story_id = %(story_id)s AND a.kind = 'video'
+ ORDER BY a.id DESC LIMIT 1;
+
+-- name: Q88_insert_approval
+INSERT INTO approvals (story_id, decision, reviewer, draft_sha256, video_sha256, note)
+VALUES (%(story_id)s, 'approved', %(reviewer)s, %(draft_sha256)s, %(video_sha256)s, %(note)s) RETURNING id;
+
+-- name: Q89_insert_approval_artifact
+INSERT INTO approval_artifacts (approval_id, artifact_id) VALUES (%(approval_id)s, %(artifact_id)s);
+
+-- name: Q90_latest_approval
+-- The newest approval to publish, and exactly what it covered.
+SELECT p.id, p.reviewer, p.draft_sha256, p.video_sha256, p.decided_at,
+       (SELECT jsonb_agg(jsonb_build_object('id', a.id, 'kind', a.kind::text, 'content', a.content,
+                                            'file_path', a.file_path, 'file_sha256', a.file_sha256))
+          FROM approval_artifacts aa JOIN artifacts a ON a.id = aa.artifact_id WHERE aa.approval_id = p.id) AS artifacts
+  FROM approvals p
+ WHERE p.story_id = %(story_id)s AND p.decision = 'approved'
+ ORDER BY p.id DESC LIMIT 1;
+
+-- name: Q91_insert_publication
+INSERT INTO publications (story_id, approval_id, position, text, evidence_id, status, x_post_id, url,
+                          clicked_at, confirmed_at)
+VALUES (%(story_id)s, %(approval_id)s, %(position)s, %(text)s, %(evidence_id)s, 'done', %(x_post_id)s, %(url)s,
+        now(), now())
+ON CONFLICT (approval_id, position) DO NOTHING;
+
+-- name: Q92_story_publications
+SELECT p.position, p.text, p.status::text AS status, p.x_post_id, p.url, p.confirmed_at
+  FROM publications p
+ WHERE p.approval_id = (SELECT max(approval_id) FROM publications WHERE story_id = %(story_id)s)
+ ORDER BY p.position;

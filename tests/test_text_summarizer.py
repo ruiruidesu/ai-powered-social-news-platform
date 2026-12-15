@@ -65,7 +65,16 @@ class FakeLLM:
         self.contexts.append(context)
         news = json.loads(context.messages[-1]["content"])
         identifier = (news["facts"] or news["posts"])[0]["id"]
-        return LLMReply(content(identifier), "offline-test-model", "offline-test-response")
+        generated = content(identifier)
+        picked = [a for a in news.get("visual_assets", []) if a.get("picked")]
+        for n, shot in enumerate(generated.edit_script):   # with picked assets every shot shows one
+            if picked:
+                asset = picked[n % len(picked)]
+                shot.source_refs, shot.visual = [asset["id"]], f"{asset['id']} as supplied"
+                if asset["kind"] == "video":
+                    shot.clip = {"asset": asset["id"], "start_s": 0.0, "end_s": min(2.0, asset.get("duration_s") or 2.0)}
+        generated = GeneratedContent.model_validate(generated.model_dump(mode="json"))
+        return LLMReply(generated, "offline-test-model", "offline-test-response")
 
 
 def sdk_client(handler):

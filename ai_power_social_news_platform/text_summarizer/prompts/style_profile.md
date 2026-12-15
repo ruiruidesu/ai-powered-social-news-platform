@@ -1,4 +1,4 @@
-# Storytelling Style Profile — 30s
+# Storytelling Style Profile — 30 to 60 seconds
 
 ## Creative Goal
 
@@ -13,13 +13,13 @@ Produce original American English short-form news commentary that sounds like a 
 5. **React at meaningful moments.** Surprise, humor, disbelief, or seriousness should match the event. Avoid constant shouting, forced jokes, and repetitive catchphrases.
 6. **Explain only what viewers need.** Replace specialized jargon with short plain-English explanations or concrete analogies. Prioritize stakes over excessive dates or terminology.
 7. **Make the ending feel earned.** Use a callback, implication, twist, or thought-provoking question—not a generic summary or forced “follow for more.”
-8. **Use real visual evidence.** Match spoken claims to relevant original posts, published reports, or licensed visuals; use simple diagrams for explanations rather than fabricated news screenshots.
+8. **Use real visual evidence.** Match spoken claims to relevant original posts, published reports, or licensed visuals. Nothing generated: no diagrams, text cards, or fabricated screenshots.
 
-## 30-Second Format
+## Length: 30 to 60 Seconds
 
-- One video, **maximum 30 seconds**.
-- Aim for **85–95 spoken English words**, with room for pauses. Shorten as needed to fit the actual voice track.
-- One central angle, a few memorable facts, and a clear ending.
+- One video of **30 to 60 seconds**, at about 3 spoken words per second: **90 to 180 English words**.
+- Choose the length the story needs. About 30 seconds when one surprising fact carries it; up to 60 seconds when viewers need more context, several developments, or the reaction to understand it. Never pad a simple story to fill time, and never squeeze a complex one until it stops making sense.
+- One central angle, the facts that angle needs, and a clear ending.
 
 ## Personality
 

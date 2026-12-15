@@ -3,16 +3,17 @@
 From the picked posts: each post's photos, videos and GIFs (downloaded as files)
 and a screenshot of the post as X's own embed shows it. From the pages that
 verification cited: a screenshot of the page and one with the quoted line
-highlighted, plus a quote card generated from the quote (always, since many
-sites refuse automated browsers). A site that shows a bot check is recorded as
-failed with that reason; nothing tries to get around it.
+highlighted. From asset targets (links inside the picked
+posts, and the pages the verifier listed as worth showing): a screenshot each.
+A site that shows a bot check is recorded as failed with that reason, for the
+person to capture in their own browser or upload; nothing tries to get around
+it. Nothing is generated: every asset is real source material.
 
 Every asset keeps where it came from and who made the original. Getting one
 asset wrong never stops the others; the failures are recorded too.
 """
 
 import hashlib
-import html
 import logging
 import mimetypes
 import re
@@ -20,12 +21,12 @@ import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Protocol
+from typing import Any, Callable, Iterable, Protocol
 from urllib.parse import urlsplit
 
 import httpx
 
-from ..evidence_provider.gemini_verifier import public_http_url
+from ..evidence_provider.gemini_verifier import canonical_url, public_http_url
 
 log = logging.getLogger("newsdesk.assets")
 
@@ -50,6 +51,7 @@ class AssetRecord:
     error: str | None = None
     x_post_id: str | None = None
     evidence_id: int | None = None
+    target_id: int | None = None
     source_url: str | None = None
     quote: str | None = None
     path: str | None = None
@@ -61,7 +63,8 @@ class AssetRecord:
     duration_ms: int | None = None
 
     def failed(self, error: str) -> "AssetRecord":
-        return replace(self, status="failed", error=error[:300])
+        """The same asset, recorded as not collected (a failed row has no file)."""
+        return replace(self, status="failed", error=error[:300], path=None, mime=None, bytes=None, sha256=None)
 
     def params(self, story_id: int, created_by: str) -> dict[str, Any]:
         return {**self.__dict__, "story_id": story_id, "created_by": created_by}
@@ -126,7 +129,6 @@ class PageShots:
 class Renderer(Protocol):
     def post_card(self, x_post_id: str) -> PostCard: ...
     def page(self, url: str, quotes: list[str]) -> PageShots: ...
-    def quote_card(self, card_html: str) -> bytes: ...
 
 
 class EdgeRenderer:
@@ -207,16 +209,6 @@ class EdgeRenderer:
                 return png
         return None
 
-    def quote_card(self, card_html: str) -> bytes:
-        ctx = self._browser.new_context(viewport={"width": 1080, "height": 1080}, device_scale_factor=1)
-        ctx.set_default_timeout(20_000)
-        try:
-            page = ctx.new_page()
-            page.set_content(card_html, wait_until="load")
-            return page.locator("#card").screenshot()
-        finally:
-            ctx.close()
-
 
 # Finds the text (across elements), scrolls it to the middle and draws a box over it.
 HIGHLIGHT_JS = """(snippet) => {
@@ -246,14 +238,18 @@ HIGHLIGHT_JS = """(snippet) => {
 
 
 def quote_snippets(quote: str) -> list[str]:
-    """Pieces of the quote to look for: models and pages differ in dashes, quotes and spacing."""
-    text = re.sub(r"\s+", " ", quote.replace("‑", "-").replace("’", "'")).strip().strip('"“”').rstrip(".…")
-    words = text.split(" ")
-    out = [text] if len(text) <= 120 else []
-    for n in (12, 8, 5):
-        if len(words) > n:
-            out.append(" ".join(words[:n]))
-            out.append(" ".join(words[len(words) // 2: len(words) // 2 + n]))
+    """Pieces of the quote to look for, longest first: the whole quote as written and with plain dashes and
+    apostrophes (models and pages differ), then shorter runs of words if the whole one is not found."""
+    raw = re.sub(r"\s+", " ", quote).strip().strip('"“”').rstrip(".…")
+    plain = raw.replace("‑", "-").replace("’", "'")
+    curly = plain.replace("'", "’")
+    out = [t for t in (raw, plain, curly) if len(t) <= 400]
+    for text in (raw, plain):
+        words = text.split(" ")
+        for n in (12, 8, 5):
+            if len(words) > n:
+                out.append(" ".join(words[:n]))
+                out.append(" ".join(words[len(words) // 2: len(words) // 2 + n]))
     return [s for s in dict.fromkeys(out) if len(s) >= 15]
 
 
@@ -296,6 +292,22 @@ def ext_for(url: str, mime: str | None, default: str) -> str:
 
 
 # ----- gathering -----------------------------------------------------------------------
+class _Records(list):
+    """A list of records that hands each one to `sink` as it is added (so it is stored at once)."""
+
+    def __init__(self, sink: Callable[[AssetRecord], None] | None) -> None:
+        super().__init__()
+        self.sink = sink
+
+    def append(self, record: AssetRecord) -> None:   # type: ignore[override]
+        super().append(record)
+        if self.sink is not None:
+            try:
+                self.sink(record)
+            except Exception as exc:   # stored again with the rest at the end
+                log.warning("assets: could not store %s right away: %s", record.source_key, exc)
+
+
 class AssetGatherer:
     """Collects what is missing for one story. Already collected assets are not fetched again."""
 
@@ -308,11 +320,19 @@ class AssetGatherer:
         self.renderer_factory = renderer_factory
         self.client = client
         self.created_by = created_by
+        self._sink: Callable[[AssetRecord], None] | None = None
+
+    def _records(self) -> _Records:
+        return _Records(self._sink)
 
     def gather(self, story_id: int, posts: list[dict[str, Any]], media_rows: list[dict[str, Any]],
-               checked: list[dict[str, Any]], have: set[str]) -> list[AssetRecord]:
-        """posts: Q54 rows; media_rows: Q70 rows; checked: Q62 rows; have: source keys already stored ok."""
+               checked: list[dict[str, Any]], have: set[str],
+               targets: list[dict[str, Any]] = (),  # type: ignore[assignment]
+               on_record: Callable[[AssetRecord], None] | None = None) -> list[AssetRecord]:
+        """posts: Q54 rows; media_rows: Q70 rows; checked: Q62 rows; have: source keys already stored ok;
+        targets: Q79 rows; on_record: called with each record as soon as it is made (to show it at once)."""
         records: list[AssetRecord] = []
+        self._sink = on_record
         self._deadline = time.monotonic() + self.time_budget_s
         own_client = self.client is None
         client = self.client or httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60.0, connect=15.0),
@@ -320,7 +340,9 @@ class AssetGatherer:
         try:
             with self.renderer_factory() as renderer:
                 records += self._from_posts(story_id, posts, media_by_key(media_rows), have, renderer, client)
-                records += self._from_pages(story_id, checked, have, renderer)
+                shot = {t["url"] for t in targets if f"target:{t['id']}" in have}
+                records += self._from_pages(story_id, checked, have, renderer, shot)
+                records += self._from_targets(story_id, targets, cited_pages(checked), have, renderer)
         finally:
             if own_client:
                 client.close()
@@ -329,7 +351,7 @@ class AssetGatherer:
     # posts: screenshot + media
     def _from_posts(self, story_id: int, posts: list[dict[str, Any]], media: dict[str, dict[str, Any]],
                     have: set[str], renderer: Renderer, client: httpx.Client) -> list[AssetRecord]:
-        records = []
+        records = self._records()
         for row in posts:
             if self._out_of_time():
                 break
@@ -421,9 +443,10 @@ class AssetGatherer:
         width, height = png_size(png)
         return replace(base, path=path, sha256=sha, bytes=size, mime="image/png", width=width, height=height)
 
-    # pages: screenshot, highlighted quotes, quote cards
+    # pages: screenshot, highlighted quotes
     def _from_pages(self, story_id: int, checked: list[dict[str, Any]], have: set[str],
-                    renderer: Renderer) -> list[AssetRecord]:
+                    renderer: Renderer, shot: set[str] = frozenset()) -> list[AssetRecord]:  # type: ignore[assignment]
+        """shot: pages already screenshotted as an asset target (their top screenshot is not taken twice)."""
         pages: dict[str, dict[str, Any]] = {}
         for claim in checked:
             for e in claim["evidence"]:
@@ -433,7 +456,7 @@ class AssetGatherer:
                 quote = (e.get("quote") or "").strip()
                 if quote and quote not in page["quotes"]:
                     page["quotes"].append(quote)
-        records = []
+        records = self._records()
         for e in pages.values():
             eid = e["id"]
             if self._out_of_time():
@@ -442,9 +465,8 @@ class AssetGatherer:
             url = e["canonical_url"]   # the page itself; the cited address may be a search redirect
             site = (urlsplit(e["canonical_url"]).hostname or "").removeprefix("www.")
             publisher = e.get("publisher") or site
-            published = (e.get("published_at") or "")[:10]
             quote_keys = {q: hashlib.sha256(q.encode()).hexdigest()[:12] for q in e["quotes"]}
-            want_top = f"page:{eid}" not in have
+            want_top = f"page:{eid}" not in have and url not in shot
             want_quotes = [q for q in e["quotes"] if f"page_quote:{eid}:{quote_keys[q]}" not in have]
             if want_top or want_quotes:
                 try:
@@ -453,8 +475,8 @@ class AssetGatherer:
                     shots = PageShots(None, error=f"page screenshot failed: {type(exc).__name__}")
                 if want_top:
                     base = AssetRecord(kind="page_shot", source_key=f"page:{eid}", attribution=publisher,
-                                       description=f"Screenshot of {publisher} ({site})" +
-                                                   (f": “{shots.title}”" if shots.title else ""),
+                                       description=f"Screenshot of {publisher} ({site})" +   # a bot check's title is not the page's
+                                                   (f": “{shots.title}”" if shots.title and shots.top else ""),
                                        evidence_id=eid, source_url=e["canonical_url"])
                     records.append(self._save_png(story_id, base, shots.top) if shots.top else
                                    base.failed(shots.error or "no screenshot"))
@@ -465,38 +487,67 @@ class AssetGatherer:
                     png = shots.quotes.get(q)
                     records.append(self._save_png(story_id, base, png) if png else base.failed(
                         shots.error or "the quoted line was not found on the page as the browser saw it"))
-            for q in e["quotes"]:
-                key = f"quote_card:{eid}:{quote_keys[q]}"
-                if key in have:
-                    continue
-                base = AssetRecord(kind="quote_card", source_key=key, attribution=publisher, quote=q, evidence_id=eid,
-                                   source_url=e["canonical_url"],
-                                   description=f"Generated quote card (not a screenshot) of {publisher}: “{q}”")
-                try:
-                    png = renderer.quote_card(quote_card_html(q, publisher, site, published))
-                    records.append(self._save_png(story_id, base, png))
-                except Exception as exc:
-                    records.append(base.failed(f"quote card failed: {type(exc).__name__}"))
         return records
 
 
-def quote_card_html(quote: str, publisher: str, site: str, published: str) -> str:
-    q, pub, s = html.escape(quote), html.escape(publisher), html.escape(site)
-    size = 64 if len(quote) < 110 else 52 if len(quote) < 200 else 42
-    when = f" · {html.escape(published)}" if published else ""
-    return f"""<!doctype html><html><head><meta charset="utf-8"><style>
-body{{margin:0;background:#0f1115}}
-#card{{width:1080px;height:1080px;box-sizing:border-box;padding:96px 88px;display:flex;flex-direction:column;
-justify-content:space-between;background:linear-gradient(160deg,#16181d,#0f1115);color:#f2f3f5;
-font-family:'Segoe UI',system-ui,sans-serif}}
-.pub{{font-size:40px;font-weight:700}} .site{{font-size:28px;color:#9aa0aa;margin-top:8px}}
-blockquote{{margin:0;font-size:{size}px;line-height:1.28;font-weight:600;border-left:10px solid #f5b400;padding-left:44px}}
-.foot{{font-size:24px;color:#7d838d}}
-</style></head><body><div id="card">
-<div><div class="pub">{pub}</div><div class="site">{s}{when}</div></div>
-<blockquote>“{q}”</blockquote>
-<div class="foot">Quoted from {s} · quote card, not a screenshot</div>
-</div></body></html>"""
+    # asset targets: links in the posts, pages the verifier listed
+    def _from_targets(self, story_id: int, targets: list[dict[str, Any]], cited: set[str], have: set[str],
+                      renderer: Renderer) -> list[AssetRecord]:
+        records = self._records()
+        for t in targets:
+            key = f"target:{t['id']}"
+            if key in have or t["url"] in cited:
+                continue   # done, or the cited page's own screenshot covers it
+            if self._out_of_time():
+                break
+            log.info("assets: target %s", t["url"])
+            site = (urlsplit(t["url"]).hostname or "").removeprefix("www.")
+            publisher = t.get("publisher") or site
+            try:
+                shots = renderer.page(t["url"], [])
+            except Exception as exc:
+                shots = PageShots(None, error=f"page screenshot failed: {type(exc).__name__}")
+            note = f" Suggested use: {t['why']}" if t.get("why") else ""
+            if t.get("kind") == "video":
+                note += " (The video's page; to use the footage, get it from the publisher where its license allows.)"
+            base = AssetRecord(kind="page_shot", source_key=key, attribution=publisher, target_id=t["id"],
+                               x_post_id=t.get("x_post_id"), source_url=t["url"],
+                               description=f"Screenshot of {publisher} ({site}): {t['what']}" +
+                                           (f" — page title “{shots.title}”" if shots.title and shots.top else "") + "." + note)
+            records.append(self._save_png(story_id, base, shots.top) if shots.top else
+                           base.failed(shots.error or "no screenshot"))
+        return records
+
+
+def cited_pages(checked: list[dict[str, Any]]) -> set[str]:
+    """The web pages verification cited (the cited-page screenshots cover these)."""
+    return {e["canonical_url"] for c in checked for e in c["evidence"]
+            if e.get("source_check") != "x_post" and e.get("id") is not None and e.get("stance") != "context"}
+
+
+SKIP_LINK_HOSTS = ("x.com", "twitter.com", "t.co", "pic.x.com", "pic.twitter.com")
+
+
+def post_link_targets(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Links inside the picked posts (X returns them expanded) as asset targets. Media and X links are left out."""
+    rows, seen = [], set()
+    for row in posts:
+        post, author = row["post"], row["author"] or {}
+        user = author.get("username") or "unknown"
+        for link in (post.get("entities") or {}).get("urls") or []:
+            url = (link.get("unwound_url") or link.get("expanded_url") or "").strip()
+            host = (urlsplit(url).hostname or "").lower()
+            if not public_http_url(url) or host.endswith(SKIP_LINK_HOSTS) or link.get("media_key"):
+                continue
+            key = canonical_url(url)
+            if key in seen:
+                continue
+            seen.add(key)
+            title = (link.get("title") or "").strip()
+            rows.append({"url": key, "origin": "post_link", "kind": "page",
+                         "what": f"Page linked in @{user}'s post" + (f": “{title[:200]}”" if title else ""),
+                         "why": None, "publisher": None, "x_post_id": row["x_post_id"], "run_id": None})
+    return rows
 
 
 def png_size(png: bytes) -> tuple[int | None, int | None]:
@@ -513,22 +564,29 @@ def _int(value: Any) -> int | None:
 
 
 def visual_assets(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Stored assets as the Text Summarizer's visual_assets (IDs A<id>, stable across rewrites)."""
+    """The assets the editor picked (Q84 rows) as the Text Summarizer's visual_assets (IDs A<id>, stable
+    across rewrites). A video the AI watched carries its segments, so a shot can name its seconds."""
     out = []
     for a in rows:
         if a["status"] != "ok":
             continue
         video = (a["mime"] or "").startswith("video/")
         extra = []
-        if a.get("duration_ms"):
-            extra.append(f"{a['duration_ms'] / 1000:.0f} s long")
         if a.get("width") and a.get("height"):
             extra.append(f"{a['width']}x{a['height']}")
         url = a.get("source_url")
-        out.append({"id": f"A{a['id']}", "kind": "video" if video else "image", "local_path": a["path"],
-                    "url": url if url and public_http_url(url) else None,
-                    "description": a["description"] + (f" ({', '.join(extra)})" if extra else ""),
-                    "availability": "available"})
+        item = {"id": f"A{a['id']}", "kind": "video" if video else "image", "local_path": a["path"],
+                "url": url if url and public_http_url(url) else None,
+                "description": a["description"] + (f" ({', '.join(extra)})" if extra else ""),
+                "availability": "available", "picked": True}
+        review = a.get("review") or {}
+        if video:
+            if a.get("duration_ms"):
+                item["duration_s"] = round(a["duration_ms"] / 1000, 1)
+            if review.get("sha256") == a.get("sha256") and review.get("segments"):
+                item["segments"] = review["segments"]
+                item["description"] += f" AI summary of the footage: {review['summary']}"
+        out.append(item)
     return out
 
 

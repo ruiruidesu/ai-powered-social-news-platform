@@ -2,14 +2,19 @@
 
 import { useState } from "react";
 import {
-  api, type Asset, type CheckedClaim, type Drafts, type StageRun, type Story, type Verdict, type Verification,
+  api, type Asset, type AssetArea, type CheckedClaim, type Drafts, type EditShot, type StageRun, type Story, type Verdict,
+  type Verification,
 } from "@/lib/api";
-import { AssetsCard } from "./AssetsCard";
+import { AssetsCard, mmss } from "./AssetsCard";
+import { STUDIO_STATUSES, StudioCard } from "./StudioCard";
 import { ago, clock } from "@/lib/format";
 import { usePoll } from "@/lib/usePoll";
 
 /** Statuses after the picks: verification, writing and the drafts, with the person's actions. */
-export const STAGE_STATUSES = ["verifying", "verified", "writing", "written", "in_review", "changes_requested", "failed"];
+export const STAGE_STATUSES = [
+  "verifying", "verified", "writing", "written", "changes_requested", "rendering", "rendered", "in_review", "approved",
+  "publishing", "published", "failed",
+];
 
 const VERDICT: Record<Verdict, { label: string; color: string; bg: string }> = {
   supported: { label: "Supported", color: "var(--good, #137333)", bg: "var(--good-bg, #e6f4ea)" },
@@ -19,7 +24,7 @@ const VERDICT: Record<Verdict, { label: string; color: string; bg: string }> = {
 const CHECK_LABELS = { fetched: "page fetched", x_post: "the post itself", search_result: "found by Google Search; site blocked our fetch" };
 
 export function StagePanel({ story, onChanged }: { story: Story; onChanged: () => void }) {
-  const { data, error, reload } = usePoll<{ verification: Verification; drafts: Drafts; assets: Asset[] }>(async () => {
+  const { data, error, reload } = usePoll<{ verification: Verification; drafts: Drafts; assets: AssetArea }>(async () => {
     const [verification, drafts, assets] = await Promise.all([
       api.verification(story.id), api.drafts(story.id), api.assets(story.id)]);
     return { verification, drafts, assets };
@@ -42,9 +47,12 @@ export function StagePanel({ story, onChanged }: { story: Story; onChanged: () =
   }
 
   if (!data) return error ? <div className="banner" role="alert">{error}</div> : <div className="card empty">Loading…</div>;
-  const { verification: v, drafts: d, assets } = data;
+  const { verification: v, drafts: d, assets: area } = data;
+  const assets = area.items;
   const failedStage = story.status === "failed" ? lastDead(v.run, d.run) : null;
   const skip = () => act("skip", () => api.skipVerification(story.id, ""));
+  const noPicks = area.picked === 0;
+  const pickFirst = noPicks ? "Pick the assets for the video below first." : null;
 
   return (
     <section aria-label="Verification and drafts" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -61,10 +69,12 @@ export function StagePanel({ story, onChanged }: { story: Story; onChanged: () =
             </p>
           )}
           <div className="row">
-            <button type="button" className="btn" disabled={busy !== null} onClick={skip}>
+            <button type="button" className="btn" disabled={busy !== null || noPicks} onClick={skip}>
               {busy === "skip" ? "Sending…" : "Skip verification, write from the posts →"}
             </button>
-            <span className="hint">The draft then attributes every claim to its post. Recorded as your decision.</span>
+            <span className="hint">
+              {pickFirst ?? "The draft then attributes every claim to its post. Recorded as your decision."}
+            </span>
           </div>
         </div>
       )}
@@ -78,7 +88,8 @@ export function StagePanel({ story, onChanged }: { story: Story; onChanged: () =
               <>
                 <button type="button" className="btn btn-primary" disabled={busy !== null}
                         onClick={() => act("retry", () => api.retryVerification(story.id))}>Retry verification</button>
-                <button type="button" className="btn" disabled={busy !== null} onClick={skip}>Skip verification, write →</button>
+                <button type="button" className="btn" disabled={busy !== null || noPicks} onClick={skip}
+                        title={pickFirst ?? undefined}>Skip verification, write →</button>
               </>
             ) : (
               <button type="button" className="btn btn-primary" disabled={busy !== null}
@@ -89,25 +100,46 @@ export function StagePanel({ story, onChanged }: { story: Story; onChanged: () =
       )}
 
       {v.claims.length > 0 && (
-        <ClaimsCard v={v} story={story} busy={busy}
+        <ClaimsCard v={v} story={story} busy={busy} picked={area.picked}
                     onContinue={() => act("continue", () => api.continueWriting(story.id))} />
       )}
 
       {(story.status === "writing" || story.status === "changes_requested") && (
         <div className="banner info" role="status">
           <RunLine run={story.status === "writing" ? d.run : null}
-                   working="Collecting assets (post media, screenshots, quote cards), then writing the voiceover, X post and edit script…" />
+                   working="The AI watches the picked videos it has not seen yet, then writes the voiceover, X post and edit script…" />
         </div>
       )}
 
+      {story.status === "written" && d.artifacts.voiceover_script && (
+        <div className="card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10,
+                                       borderLeft: "4px solid var(--ink)" }}>
+          <div className="stat-label">Script ready: your call</div>
+          <p style={{ margin: 0, lineHeight: 1.6 }}>
+            Read the X post, the voiceover and the edit script below, and check the assets the shots use.
+            When it is right, confirm it and creation starts from exactly these drafts. If not, write a note at
+            the bottom of the drafts and have it rewritten.
+          </p>
+          <div className="row">
+            <button type="button" className="btn btn-primary" disabled={busy !== null}
+                    onClick={() => act("create", () => api.startCreation(story.id, ""))}>
+              {busy === "create" ? "Starting…" : "Confirm script, start creation →"}
+            </button>
+            <span className="hint">Recorded as your decision, with a fingerprint of each draft.</span>
+          </div>
+        </div>
+      )}
+
+      {STUDIO_STATUSES.includes(story.status) && (
+        <StudioCard story={story} postText={d.artifacts.social_post?.text ?? null} onChanged={() => { onChanged(); reload(); }} />
+      )}
+
       {d.artifacts.voiceover_script && (
-        <DraftsCard d={d} assets={assets} canRewrite={story.status === "in_review"} busy={busy}
+        <DraftsCard d={d} assets={assets} canRewrite={story.status === "written" || story.status === "in_review"} busy={busy}
                     onRewrite={(note) => act("rewrite", () => api.requestChanges(story.id, note))} />
       )}
 
-      {(assets.length > 0 || d.artifacts.voiceover_script || story.status === "writing") && (
-        <AssetsCard storyId={story.id} assets={assets} onUploaded={reload} />
-      )}
+      <AssetsCard storyId={story.id} area={area} onChanged={reload} />
     </section>
   );
 }
@@ -131,7 +163,9 @@ function RunLine({ run, working }: { run: StageRun | null; working: string }) {
   return <span className="hint">Finished {ago(run.finished_at)}{run.model ? ` · ${run.model}` : ""}</span>;
 }
 
-function ClaimsCard({ v, story, busy, onContinue }: { v: Verification; story: Story; busy: string | null; onContinue: () => void }) {
+function ClaimsCard({ v, story, busy, picked, onContinue }: {
+  v: Verification; story: Story; busy: string | null; picked: number; onContinue: () => void;
+}) {
   const stopped = story.status === "verified";
   return (
     <div className="card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 14 }}>
@@ -143,16 +177,23 @@ function ClaimsCard({ v, story, busy, onContinue }: { v: Verification; story: St
         </span>
       </div>
       {stopped && (
-        <div className="banner" role="alert" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className={v.passes ? "banner info" : "banner"} role={v.passes ? "status" : "alert"}
+             style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <span>
-            Stopped for you: {v.counts.refuted > 0 ? "a claim was refuted" : "most claims could not be verified"}.
-            If you continue, only supported facts are written as fact; unconfirmed claims can still appear as what people online are saying, and refuted ones only with the correction.
+            {v.passes
+              ? "Verification passed. Next: pick the assets for the video below, then start writing."
+              : <>Verification found a problem: {v.counts.refuted > 0 ? "a claim was refuted" : "most claims could not be verified"}.
+                {" "}If you continue, only supported facts are written as fact; unconfirmed claims can still appear as what
+                people online are saying, and refuted ones only with the correction.</>}
           </span>
           <div className="row">
-            <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={onContinue}>
-              {busy === "continue" ? "Sending…" : "Continue to writing →"}
+            <button type="button" className="btn btn-primary" disabled={busy !== null || picked === 0} onClick={onContinue}>
+              {busy === "continue" ? "Sending…" : picked ? `Write with the ${picked} picked asset${picked === 1 ? "" : "s"} →` : "Write →"}
             </button>
-            <span className="hint">Or abandon the story from the Pipeline page.</span>
+            <span className="hint">
+              {picked ? "Recorded as your decision. Or abandon the story from the Pipeline page."
+                : "Pick at least one asset below (“Use in the video”) first."}
+            </span>
           </div>
         </div>
       )}
@@ -230,7 +271,7 @@ function DraftsCard({ d, assets, canRewrite, busy, onRewrite }: {
           <b>Voiceover</b>
           <span className="row" style={{ gap: 8 }}>
             <span className="hint" style={{ color: vo.metadata.word_count_in_target ? undefined : "var(--bad)" }}>
-              {vo.metadata.word_count} words{vo.metadata.word_count_in_target ? "" : " · outside the 85–95 target"}
+              {vo.metadata.word_count} words{vo.metadata.word_count_in_target ? "" : " · outside the 90–180 target (30–60 s)"}
             </span>
             <button type="button" className="btn btn-xs" onClick={() => copy("vo", vo.content.voiceover_script)}>{copied === "vo" ? "Copied" : "Copy"}</button>
           </span>
@@ -259,7 +300,7 @@ function DraftsCard({ d, assets, canRewrite, busy, onRewrite }: {
                     <td>{s.visual}</td>
                     <td>{s.on_screen_text}</td>
                     <td>{s.transition}</td>
-                    <td><ShotRefs refs={s.source_refs} assets={byId} /></td>
+                    <td><ShotRefs refs={s.source_refs} clip={s.clip} assets={byId} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -277,7 +318,7 @@ function DraftsCard({ d, assets, canRewrite, busy, onRewrite }: {
             <button type="button" className="btn" disabled={busy !== null} onClick={() => onRewrite(note)}>
               {busy === "rewrite" ? "Sending…" : "Rewrite with this note →"}
             </button>
-            <span className="hint">The writer gets your note and the assets below. Recorded as your decision.</span>
+            <span className="hint">The writer gets your note and the assets you picked below. Recorded as your decision.</span>
           </div>
         </div>
       )}
@@ -294,19 +335,28 @@ function DraftsCard({ d, assets, canRewrite, busy, onRewrite }: {
   );
 }
 
-function ShotRefs({ refs, assets }: { refs: string[]; assets: Map<string, Asset> }) {
+function ShotRefs({ refs, clip, assets }: { refs: string[]; clip: EditShot["clip"]; assets: Map<string, Asset> }) {
   return (
     <span style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
       {refs.map((r) => {
         const a = assets.get(r);
         if (!a) return <span key={r} className="hint">{r}</span>;
         const thumb = a.mime?.startsWith("image/") ? a.file_url : null;
+        const cut = clip && clip.asset === r ? clip : null;
         return (
-          <a key={r} href={`#asset-${a.id}`} title={a.description} className="chip"
-             style={{ display: "inline-flex", alignItems: "center", gap: 4, textDecoration: "none" }}>
-            {thumb && <img src={thumb} alt="" style={{ width: 28, height: 28, objectFit: "cover", borderRadius: 3 }} />}
-            {r}{a.mime?.startsWith("video/") ? " ▶" : ""}
-          </a>
+          <span key={r} style={{ display: "inline-flex", flexDirection: "column", gap: 2 }}>
+            <a href={`#asset-${a.id}`} title={a.description} className="chip"
+               style={{ display: "inline-flex", alignItems: "center", gap: 4, textDecoration: "none" }}>
+              {thumb && <img src={thumb} alt="" style={{ width: 28, height: 28, objectFit: "cover", borderRadius: 3 }} />}
+              {r}{a.mime?.startsWith("video/") ? " ▶" : ""}
+            </a>
+            {cut && (
+              <a className="small" href={`${a.file_url}#t=${cut.start_s},${cut.end_s}`} target="_blank" rel="noopener noreferrer"
+                 title="Play these seconds of the video" style={{ whiteSpace: "nowrap" }}>
+                {mmss(cut.start_s)}–{mmss(cut.end_s)}
+              </a>
+            )}
+          </span>
         );
       })}
     </span>

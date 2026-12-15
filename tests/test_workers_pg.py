@@ -95,7 +95,7 @@ class WorkerFlowTests(unittest.TestCase):
         with self.assertRaises(Conflict):
             self.store.set_selection(story_id, "9002", "selected", "other")  # locked after submit
 
-        self.assertEqual(self.tick()["jobs_queued"], 1)  # verify job queued for Evidence Provider
+        self.assertEqual(self.tick()["jobs_queued"], 2)  # verify job for Evidence Provider, assets job beside it
         board = {b["id"]: b for b in self.store.board()}
         self.assertEqual(board[story_id]["status"], "verifying")
         kinds = [d["kind"] for d in self.store.decided_trends()]

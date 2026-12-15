@@ -34,8 +34,14 @@ export default function Nav() {
           ? <span className="nav-count alert">{s.failed} failed</span>
           : s.in_progress > 0 ? <span className="nav-count">{s.in_progress}</span> : null)}
       </Link>
-      <span className="nav-link soon" aria-disabled="true" title="Coming in a later phase">Review<span className="nav-count">Soon</span></span>
-      <span className="nav-link soon" aria-disabled="true" title="Coming in a later phase">Published<span className="nav-count">Soon</span></span>
+      <Link href="/review" className={`nav-link ${active("/review") ? "active" : ""}`}>
+        Review
+        {s && s.needs_review > 0 ? <span className="nav-count">{s.needs_review}</span> : null}
+      </Link>
+      <Link href="/published" className={`nav-link ${active("/published") ? "active" : ""}`}>
+        Published
+        {s && s.published > 0 ? <span className="nav-count">{s.published}</span> : null}
+      </Link>
       <div className="nav-foot">
         {error ? (
           <><span className="dot off" />API offline</>

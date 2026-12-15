@@ -2,20 +2,20 @@
 
 阶段：**Preliminary Implementation**。已采用 Contract-First Development 建立五个 Agent 的接口与独立的 Internal Orchestration Layer；具体业务目前只有 **Text Summarizer** 的既有口播生成流程可用。
 
-既有 Text Summarizer 使用官方 Google Gemini Python SDK（google-genai）和 Pydantic，将新闻素材生成一份可人工审核的 30 秒英文口播草稿。新增骨架使用普通 Python 类、TypedDict 和 dataclass，没有安装新依赖，没有 LangChain、LangGraph、工具循环、Evaluator 或自动改稿。
+既有 Text Summarizer 使用官方 Google Gemini Python SDK（google-genai）和 Pydantic，将新闻素材生成一份可人工审核的 30–60 秒英文口播草稿（长度由 AI 按新闻需要决定）。新增骨架使用普通 Python 类、TypedDict 和 dataclass，没有安装新依赖，没有 LangChain、LangGraph、工具循环、Evaluator 或自动改稿。
 
 ## 当前范围
 
 现有 Text Summarizer 的独立运行方式一次模型调用输出六部分：
 
 1. Story Angle：一句话新闻角度。
-2. Voiceover Script：纯美式英语口播，目标 85–95 词。
+2. Voiceover Script：纯美式英语口播，30–60 秒，约 90–180 词。
 3. Claim & Source Map：口播主张与事实/帖子 ID 或来源 URL 的对应表。
 4. Visual Plan：4–6 个与口播文字对应的画面建议。
 5. X Post：配合视频发在 X 上的事件摘要，开头一句抓眼球，≤280 字符、不含链接，并列出所依据的帖子/事实 ID。
 6. Video Edit Script：竖屏 9:16 分镜剪辑脚本，4–12 个镜头按顺序完整覆盖口播；每个镜头有画面、屏幕字幕、转场和来源。时间由 Python 按每秒 3 词估算，最终以实际配音为准。
 
-热点监测与帖子采集已由 News Collector 实现（见下文“Trend Monitor”）。当前不实现来源搜索、图片内容识别、单独的新闻摘要（news brief）、视频制作或真实发布。Orchestrator 只负责调用和传递数据，遇到未实现模块会明确失败，不能宣称全流程业务已经跑通。生成结果必须经过人工审核。词数不是音频时长保证，30 秒仍需实际配音验证。
+热点监测与帖子采集已由 News Collector 实现（见下文“Trend Monitor”）。当前不实现来源搜索、图片内容识别、单独的新闻摘要（news brief）、视频制作或真实发布。Orchestrator 只负责调用和传递数据，遇到未实现模块会明确失败，不能宣称全流程业务已经跑通。生成结果必须经过人工审核。词数不是音频时长保证，实际时长仍需配音验证。
 
 ## 五个 Agent 的职责与接口
 
@@ -149,11 +149,19 @@ cd frontend; npm install; cd ..
 **挑完帖子以后**：
 
 - 点 “Send to verification”：writer 让 Gemini 用 Google 搜索核实帖子里的每条主张，逐条判定 supported / refuted / not enough info，并保存证据链接。引用的网页会被下载并记录哈希；网站拒绝下载时，只有 Google 搜索确实返回过该网站才保留，并标为“仅搜索结果”。联网搜索要求 Gemini 项目开通付费（每月前 5000 次搜索免费），否则会报 429。
-- 没有被反驳、且证据不足的不超过一半时，自动进入写稿；否则停在 “Verified”，页面列出每条判定，由你点 “Continue to writing” 或放弃。
-- 也可以点 “Skip verification, write now”（挑帖子时、核实中或核实失败后都行），稿子会把所有说法归到帖子名下。跳过会记录为你的决定。
-- 写稿前，writer 先收集**素材**：所选帖子里的图片、视频、GIF（下载原文件），每条帖子的截图（X 官方嵌入卡片），核实时引用网页的截图和把引用原句高亮的截图，以及根据核实过的引句生成的“引用卡片”（标明是生成的，不是截图）。网站对自动浏览器弹出人机验证时只记录失败原因，不会去绕过，你可以自己截图上传。素材存在 `state/assets/story-<id>/`，每个文件都记录来源、作者和哈希；一次最多收集约 5 分钟，没收集完、失败的下次再试。
-- 写稿一次生成口播稿、X 帖子和分镜剪辑脚本，剪辑脚本的每个镜头会写明用哪个素材（编号 A12 这样），显示在 story 页面上，状态变成 “Waiting for review”。页面底部是素材区，可以预览、下载、复制编号、上传自己的文件（图片或视频，最大 500 MB）。
-- 不满意可以写一句修改意见点 “Rewrite with this note”，writer 会带着你的意见和全部素材重写。审批和发布还没接入 Desk。
+- 核实完停在 “Verified: pick assets, then write”，页面列出每条判定（有被反驳的或证据不足过半会提示）。你在下面的素材区挑好要用的素材，再点 “Write with the N picked assets”；或者放弃。
+- 也可以点 “Skip verification, write from the posts”（核实中或核实失败后），稿子会把所有说法归到帖子名下。跳过会记录为你的决定。写稿前至少要选一个素材。
+- **素材**在你确认所选帖子后就开始收集（和核实同时进行，由 writer 进程里单独的线程做），核实结束后再补一次，写稿前再补缺的；素材区的 “Collect again” 可以随时再收一次。收集的内容：
+  - 所选帖子里的图片、视频、GIF（下载原文件），每条帖子的截图（X 官方嵌入卡片）；帖子里附带的链接（比如官方发布页）的网页截图。都不花 X API 的钱。
+  - 核实时引用网页的截图，以及把引用原句高亮的截图。素材只用真实来源，系统不自己生成任何图片或卡片。
+  - 核实那次调用顺带列出的“值得放进视频的页面”（官方公告、产品页、演示视频页、跑分页等，最多 8 个，附用途），逐个截图。不多一次模型调用。
+  - 网站对自动浏览器弹出人机验证、要登录或拒绝访问时，只记录原因，不会去绕过。这些列在素材区最上面的 “Needs you”，写明链接、它支撑哪几条核实过的说法。网页类：先双击 `open_x_browser.bat` 打开你的 Edge，点 “1. Open in my Edge” 在那个窗口打开页面（有验证由你本人点），页面出来后点 “2. Capture”，系统截下整页和要高亮的原句，直接填进那几项。也可以 Win+Shift+S 截图后在那一项上按 Ctrl+V、拖文件进去，或点 “Upload yours”（选择窗口从“图片”文件夹打开）。上传的文件直接顶替那一项。
+  素材存在 `state/assets/story-<id>/`，每个文件都记录来源、作者和哈希；一次最多收集约 5 分钟，没收集完、失败的下次再试。
+- **选素材**：素材区每一项都有 “Use in the video” 开关，默认都不选（视频只有 30 秒到 1 分钟）。写稿只用你选中的素材。
+- 写稿前，AI（Gemini，低清晰度以省钱）会先看一遍每个选中、还没看过的视频，按时间分段记下画面和说的话，存起来不重复看；素材卡片上 “What the AI saw” 可以查看。
+- 写稿一次生成口播稿、X 帖子和分镜剪辑脚本：每个镜头都用一个选中的素材（编号 A12 这样），视频镜头写明用第几秒到第几秒（点时间可以直接播放那一段）。状态变成 “Script ready: confirm it”，停下来等你。上传自己的文件：图片或视频，最大 500 MB。
+- 满意就点 “Confirm script, start creation”，进入 “Making video”（制作视频）阶段；确认时会记下每份稿子的指纹，确保做视频用的就是你确认过的版本。**视频生成还没实现**，这一阶段目前只会停在那里并写明尚未实现，可以点 “Back to the script” 回到文稿。
+- 不满意可以写一句修改意见点 “Rewrite with this note”，writer 会带着你的意见和你选中的素材重写（要先选好）。视频做好后的最终审核（Final review）和发布还没接入 Desk。
 - 只想补收集某个 story 的素材：`.\.venv\Scripts\python -m ai_power_social_news_platform.workers assets --story <id>`。
 
 **测试**：需要数据库的测试默认跳过。用一个单独的测试库跑：
@@ -165,6 +173,36 @@ $env:NEWSDESK_TEST_ENV="state\test.env"; $env:NEWSDESK_TEST_ADMIN_URL="postgresq
 ```
 
 测试会清空 `newsdesk_test` 里的数据，千万别指向 `newsdesk`。
+
+## 即梦（Dreamina）视频与发布：全程
+
+确认文稿后（Making video），writer 进程里的 studio 线程自动接手，用 `open_x_browser.bat` 打开的 Edge（先在里面登录即梦和 X）：
+
+1. 填好即梦表单：设置、上传剪辑脚本用到的素材、逐镜头提示词。稿子页面显示“All assets are ready in Dreamina”、积分，和 **Open Dreamina in my Edge** 按钮。
+2. **你在即梦里检查表单并点 Generate**（花积分的这一下始终由你点）。页面显示生成进度；超过 30 秒的稿子分几段，页面会写明第几段。
+3. 生成完，视频下载到 `state/renders/story-<id>/`，稿子进入 Final review，页面上直接预览视频和 X 帖子。
+4. 点 **Approve and publish to X**：记录你的批准（帖子文字、视频字节、来源回复的指纹），然后用 Post Creator 在你的 Edge 里发帖，再逐条回复支持核实结论的来源。发帖前会再核对视频和文字没变。也可以点 Make the video again 重新生成。
+
+需要在 `.env` 里写 `FFMPEG=...ffmpeg.exe`（ffmpeg 不在 PATH 时）。
+
+## 即梦（Dreamina）视频：命令行
+
+`video_maker` 把一篇稿子的剪辑脚本和你选中的素材填进即梦网页的 AI Video 表单，用的是 `open_x_browser.bat` 打开的那个 Edge 窗口（先在里面登录即梦）。
+
+```powershell
+$env:FFMPEG="C:\path\to\ffmpeg.exe"   # ffmpeg 不在 PATH 里时
+# 只打印提示词和素材，不碰浏览器
+.\.venv\Scripts\python -m ai_power_social_news_platform.video_maker --story 1 --show
+# 填好表单就停：模型、9:16、480P、时长、上传素材、写提示词；不点生成，不花积分
+.\.venv\Scripts\python -m ai_power_social_news_platform.video_maker --story 1
+# 填好后显示积分，终端里输入 yes 才点生成；只对已确认文稿的稿子（rendering）
+.\.venv\Scripts\python -m ai_power_social_news_platform.video_maker --story 1 --generate
+```
+
+- 默认设置：Dreamina Seedance 2.5 Draft、Omni reference、9:16、480P，时长取剪辑脚本长度。即梦一次最多生成 30 秒。剪辑脚本超过 30 秒时，内容不压缩：按镜头分界切成几段（每段不超过 30 秒，离平均分最近的分界处切，不切断镜头），每段只上传自己镜头用到的素材，各自填表、各由你点一次 Generate，最后用 ffmpeg 拼成一个视频。已生成好的段在这一轮里保留，失败重试不会再花积分；点 Make the video again 则重新生成。命令行用 `--part N` 填第 N 段。
+- 只上传剪辑脚本里用到、且你选中的素材，文件名就是素材编号（A26.png），提示词里用 `@A26` 引用。
+- 即梦的上传规则：图片比例不能超过 1:2.5，视频总长不能超过 30 秒。脚本用 ffmpeg 处理副本（原文件不动）：太长的截图两边加黑边，视频剪到剪辑脚本选的那几秒。副本在 `outputs/dreamina/story-<id>/`。
+- 提示词逐个镜头写明时间、素材、画面、字幕和旁白，并要求原样展示素材、不重画、不编造文字。即梦仍然是生成模型，成片要人看过再用。
 
 ## 系统数据流
 
@@ -483,7 +521,7 @@ content.edit_script: [{voiceover, visual, on_screen_text, transition, source_ref
 ## 校验边界与失败行为
 
 - Pydantic 检查结构；Python 检查来源引用、画面对应文字与素材状态。
-- 词数为程序估算，85–95 词是目标，超出时提示人工检查，不自动重写。
+- 词数为程序估算，90–180 词（30–60 秒）是目标，超出时提示人工检查，不自动重写。
 - 不检查新闻事实是否真实、引用是否在语义上支持主张，也不保证风格与口播时长。人工审核仍不可省略。
 - 单次请求最多发送 120,000 个上下文字符；超过时明确报错，不静默截断。这不是精确 token 预算。
 - SDK 超时为 120 秒，最多 2 次 SDK 网络/服务端重试；拒绝和内容错误不会触发自动改稿。`store=False`，无会话续接或工具调用。

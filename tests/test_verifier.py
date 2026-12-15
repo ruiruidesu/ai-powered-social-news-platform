@@ -168,6 +168,22 @@ class GeminiVerifierTests(unittest.TestCase):
         self.assertEqual(len(out.claims), 8)
         self.assertEqual(len(out.claims[0].evidence), 4)
 
+    def test_asset_list_keeps_public_pages_once(self):
+        from ai_power_social_news_platform.evidence_provider.gemini_verifier import asset_targets, parse_output
+
+        idea = lambda url, what="Launch post": {"url": url, "kind": "page", "what": what, "why": "Open on it.",  # noqa: E731
+                                                "publisher": "OpenAI"}
+        out = parse_output(json.dumps({"claims": [claim("Astra launched today.")], "assets": [
+            idea("https://openai.com/index/astra/?utm_source=x"), idea("https://openai.com/index/astra/"),
+            idea("https://x.com/OpenAI/status/1"), idea("http://10.0.0.1/x"), idea("https://e.org/a", what=" "),
+        ] + [idea(f"https://e.org/{i}") for i in range(10)]}))
+        self.assertEqual(len(out.assets), 8)
+        rows = asset_targets(out)
+        self.assertEqual(rows[0], {"url": "https://openai.com/index/astra/", "kind": "page", "what": "Launch post",
+                                   "why": "Open on it.", "publisher": "OpenAI"})
+        self.assertEqual(len(rows), 5)    # of 8: duplicate, X link, private address dropped (blank "what" never kept)
+        self.assertEqual(parse_output(json.dumps({"claims": [claim("Astra launched today.")]})).assets, [])
+
     def test_quota_error_explains_billing(self):
         with self.assertRaisesRegex(LLMError, "billing"):
             self.call(lambda r: httpx2.Response(429, json={"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}}))

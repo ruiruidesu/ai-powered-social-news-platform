@@ -15,6 +15,8 @@ export interface Summary {
   oldest_waiting_since: string | null;
   in_progress: number;
   failed: number;
+  needs_review: number; // stories waiting on the person: assets to pick, script to confirm, Generate, final review
+  published: number;
   published_today: number;
   post_reads_24h: number;
   spend_24h: number; // X API dollars spent in 24 h (Trends + post reads)
@@ -100,6 +102,18 @@ export interface Post {
   reason_tag: string | null;
 }
 
+export interface PublishedRow {
+  id: number;
+  title: string;
+  url: string | null;
+  text: string;
+  x_post_id: string | null;
+  confirmed_at: string;
+  replies: number;
+  video_url: string | null;
+  reviewer: string;
+}
+
 export interface BoardRow {
   id: number;
   title: string;
@@ -123,6 +137,28 @@ export interface StageRun {
   started_at: string | null;
   finished_at: string | null;
   model: string | null;
+  progress?: RenderProgress | null;
+}
+
+/** What the video step is doing: filling Dreamina, waiting for the person's Generate, generating, saving. */
+export interface RenderProgress {
+  phase: "preparing" | "ready" | "generating" | "saving" | "joining" | "done";
+  part?: number; // a script over 30 s is made as several Dreamina videos, then joined
+  parts?: number;
+  parts_done?: number;
+  cost?: string;
+  percent?: number;
+  references?: string[];
+  settings?: { model: string; mode: string; ratio: string; resolution: string; duration_s: number };
+  prompt?: string;
+  workspace?: string;
+}
+
+export interface Studio {
+  render: StageRun | null;
+  publish: StageRun | null;
+  video: { id: number; file_url: string; file_sha256: string; duration_s: string | null; created_at: string } | null;
+  publications: { position: number; text: string; status: string; x_post_id: string | null; url: string | null }[];
 }
 
 export type Verdict = "supported" | "refuted" | "not_enough_info";
@@ -162,12 +198,22 @@ export interface EditShot {
   on_screen_text: string;
   transition: string;
   source_refs: string[];
+  /** The seconds of a video asset this shot uses (chosen by the AI from what it saw in the video). */
+  clip: { asset: string; start_s: number; end_s: number } | null;
   start_s: number;
   end_s: number;
 }
 
+/** What the AI saw in a picked video, segment by segment. */
+export interface VideoReview {
+  sha256: string;
+  model: string;
+  summary: string;
+  segments: { start_s: number; end_s: number; shows: string; speech: string | null }[];
+}
+
 export type AssetKind =
-  | "x_photo" | "x_video" | "x_gif" | "x_post_card" | "page_shot" | "page_quote" | "quote_card" | "upload";
+  | "x_photo" | "x_video" | "x_gif" | "x_post_card" | "page_shot" | "page_quote" | "upload";
 
 export interface Asset {
   id: number;
@@ -175,6 +221,12 @@ export interface Asset {
   status: "ok" | "failed";
   error: string | null;
   x_post_id: string | null;
+  evidence_id: number | null;
+  target_id: number | null;
+  target_origin: AssetTarget["origin"] | null;
+  target_kind: AssetTarget["kind"] | null;
+  target_what: string | null;
+  target_why: string | null;
   source_url: string | null;
   attribution: string;
   description: string;
@@ -187,6 +239,32 @@ export interface Asset {
   created_by: string;
   created_at: string;
   file_url: string | null;
+  sha256: string | null;
+  /** Picked by the editor for the video (off until picked). */
+  selected: boolean;
+  review: VideoReview | null;
+  /** The verified claims this page was cited for (cited pages only). */
+  claims: { text: string; verdict: string; stance: string | null }[];
+}
+
+/** A page listed for a screenshot: a link in a picked post, or one the verifier noted while searching. */
+export interface AssetTarget {
+  id: number;
+  url: string;
+  origin: "post_link" | "asset_plan";
+  kind: "page" | "video" | "image" | "document";
+  what: string;
+  why: string | null;
+  publisher: string | null;
+  x_post_id: string | null;
+}
+
+export interface AssetArea {
+  items: Asset[];
+  targets: AssetTarget[];
+  run: { status: string; run_after: string; started_at: string | null; finished_at: string | null } | null;
+  collecting: boolean;
+  picked: number;
 }
 
 export interface Drafts {
@@ -283,6 +361,7 @@ export const api = {
   submit: (id: number, note: string) => post<void>(`/api/stories/${id}/submit-selection`, { note: note || null }),
   abandon: (id: number, note: string) => post<void>(`/api/stories/${id}/abandon`, { note: note || null }),
   board: () => request<BoardRow[]>("/api/board"),
+  published: () => request<PublishedRow[]>("/api/published"),
   protagonists: (id: number) => request<Protagonists>(`/api/stories/${id}/protagonists`),
   searchProtagonist: (id: number, handle: string) => post<{ queued: boolean }>(`/api/stories/${id}/protagonists`, { handle }),
   verification: (id: number) => request<Verification>(`/api/stories/${id}/verification`),
@@ -291,8 +370,22 @@ export const api = {
   continueWriting: (id: number) => post<void>(`/api/stories/${id}/continue-writing`, {}),
   retryVerification: (id: number) => post<void>(`/api/stories/${id}/retry-verification`),
   retryWriting: (id: number) => post<void>(`/api/stories/${id}/retry-writing`),
+  startCreation: (id: number, note: string) => post<void>(`/api/stories/${id}/start-creation`, { note: note || null }),
+  backToScript: (id: number) => post<void>(`/api/stories/${id}/back-to-script`),
+  studio: (id: number) => request<Studio>(`/api/stories/${id}/studio`),
+  openDreamina: (id: number) => post<{ url: string }>(`/api/stories/${id}/open-dreamina`),
+  approvePublish: (id: number, note: string) => post<void>(`/api/stories/${id}/approve-publish`, { note: note || null }),
+  renderAgain: (id: number) => post<void>(`/api/stories/${id}/render-again`),
   requestChanges: (id: number, note: string) => post<void>(`/api/stories/${id}/request-changes`, { note: note || null }),
-  assets: (id: number) => request<Asset[]>(`/api/stories/${id}/assets`),
-  uploadAsset: (id: number, file: File) =>
-    upload(`/api/stories/${id}/assets?filename=${encodeURIComponent(file.name)}`, file),
+  assets: (id: number) => request<AssetArea>(`/api/stories/${id}/assets`),
+  collectAssets: (id: number) => post<{ queued: boolean }>(`/api/stories/${id}/collect-assets`),
+  /** forAsset: the asset that could not be collected (e.g. a page behind a bot check) this file stands in for. */
+  pickAsset: (id: number, assetId: number, selected: boolean) =>
+    request<void>(`/api/stories/${id}/assets/${assetId}/selected`, { method: "PUT", body: JSON.stringify({ selected }) }),
+  openInEdge: (id: number, assetId: number) => post<void>(`/api/stories/${id}/assets/${assetId}/open-in-edge`),
+  capturePage: (id: number, assetId: number) =>
+    post<{ filled: number[]; not_found: number[] }>(`/api/stories/${id}/assets/${assetId}/capture`),
+  uploadAsset: (id: number, file: File, forAsset?: number) =>
+    upload(`/api/stories/${id}/assets?filename=${encodeURIComponent(file.name)}`
+           + (forAsset ? `&for_asset=${forAsset}` : ""), file),
 };
