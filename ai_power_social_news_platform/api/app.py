@@ -248,6 +248,10 @@ def create_app(store: ReviewerStore | None = None, *, database_url: str | None =
     def render_again(story_id: int, body: NoteBody | None = None):
         s().render_again(story_id, body.note if body else None)
 
+    @app.post("/api/stories/{story_id}/keep-previous-video", status_code=204)
+    def keep_previous_video(story_id: int, body: NoteBody | None = None):
+        s().keep_previous_video(story_id, body.note if body else None)
+
     @app.put("/api/stories/{story_id}/assets/{asset_id}/selected", status_code=204)
     def pick_asset(story_id: int, asset_id: int, body: PickBody):
         s().select_asset(story_id, asset_id, body.selected)

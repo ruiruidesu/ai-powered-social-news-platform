@@ -30,21 +30,38 @@ class BrowserNotOpen(RuntimeError):
 BASE_URL = "https://x.com"
 
 SELECTORS = {
+    # X's web UI as of Dec 2026 dropped most data-testid attributes; each entry matches the new page
+    # first and the older one after the comma (the fake site in tests uses the older one).
     "dialog": '[role="dialog"]',
-    "textarea": '[data-testid="tweetTextarea_0"]',
-    "file_input": 'input[data-testid="fileInput"]',
-    "post_button": '[data-testid="tweetButton"]',
-    "inline_button": '[data-testid="tweetButtonInline"]',
+    "textarea": ("textarea[placeholder='Post your reply'], textarea[aria-label=\"What's happening?\"], "
+                 "textarea[placeholder=\"What's happening?\"], [data-testid='tweetTextarea_0']"),
+    "file_input": 'input[type="file"][accept*="video"], input[data-testid="fileInput"]',
+    # buttons by their accessible name (the new UI has no ids); a tuple is "any of these" (Locator.or_)
+    "post_button": ('role=button[name="Post"s]', '[data-testid="tweetButton"]'),
+    "inline_button": ('main >> role=button[name="Reply"s]', '[data-testid="tweetButtonInline"]'),
     "upload_progress": '[role="progressbar"]',
-    "toast_link": '[data-testid="toast"] a[href*="/status/"]',
-    "profile_link": '[data-testid="AppTabBar_Profile_Link"]',
-    "article": 'article[data-testid="tweet"]',
-    "article_link": 'a[href*="/status/"]:has(time)',
+    "toast_link": '[data-testid="toast"] a[href*="/status/"], [role="alert"] a[href*="/status/"], [role="status"] a[href*="/status/"]',
+    "profile_link": 'nav a[aria-label="Profile"], [data-testid="AppTabBar_Profile_Link"]',
+    "article": 'main article, article[data-testid="tweet"]',
+    # the post's own link: the timestamp (no <time> in the new UI), not analytics/quotes/media links
+    "article_link": 'a[href*="/status/"]:not([href*="/analytics"]):not([href*="/quotes"]):not([href*="/photo/"])'
+                    ':not([href*="/video/"]):not([href*="/history"]), a[href*="/status/"]:has(time)',
 }
 
 LOGIN_PATHS = ("/login", "/i/flow/login", "/i/flow/signup", "/logout")
 CHALLENGE_PATHS = ("/account/access", "/i/flow/consent", "/account/login_challenge")
 URL_PATTERN = re.compile(r"https?://\S+")
+
+
+def _any(scope, key: str):
+    """The first element matching any of SELECTORS[key] (new X page or older one)."""
+    sel = SELECTORS[key]
+    if isinstance(sel, str):
+        return scope.locator(sel).first
+    loc = scope.locator(sel[0])
+    for alt in sel[1:]:
+        loc = loc.or_(scope.locator(alt))
+    return loc.first
 
 
 def _normalize(text: str) -> str:
@@ -133,13 +150,13 @@ class PlaywrightXDriver:
         self._type(scope.locator(SELECTORS["textarea"]).first, text)
         if media_path:
             scope.locator(SELECTORS["file_input"]).first.set_input_files(media_path)
-        self._button = self._wait_enabled(scope.locator(SELECTORS["post_button"]).first,
+        self._button = self._wait_enabled(_any(scope, "post_button"),
                                           self.upload_ms if media_path else self.action_ms)
 
     def prepare_reply(self, post_url: str, text: str) -> None:
         self._goto(post_url)
         self._type(self.page.locator(SELECTORS["textarea"]).first, text)
-        self._button = self._wait_enabled(self.page.locator(SELECTORS["inline_button"]).first, self.action_ms)
+        self._button = self._wait_enabled(_any(self.page, "inline_button"), self.action_ms)
 
     def submit(self) -> None:
         if self._button is None:
@@ -173,7 +190,8 @@ class PlaywrightXDriver:
             try:
                 self.page.goto(url, wait_until="domcontentloaded")
             except Exception as exc:
-                raise DriverError(f"Could not open {url}: {type(exc).__name__}") from None
+                first = (str(exc).strip().splitlines() or [""])[0][:200]   # e.g. net::ERR_... ; never page content
+                raise DriverError(f"Could not open {url}: {type(exc).__name__}: {first}") from None
             if not self._interrupted():
                 return
         raise LoginRequired("X keeps asking for verification; finish it in the window and try again.")
@@ -214,11 +232,18 @@ class PlaywrightXDriver:
             self.page.wait_for_selector(SELECTORS["article"], timeout=self.confirm_ms)
             articles = self.page.locator(SELECTORS["article"]).all()
             wanted = _wanted(text)
+            # X may show a link as a preview card instead of its text: then match the rest of the text
+            bare = _normalize(URL_PATTERN.sub("", text)) if URL_PATTERN.search(text) else ""
+            # A new post's id is larger than every post made before it (X ids grow with time): a post
+            # older than the ones this publication already made can't be the one just posted.
+            floor = max((int(m.group(1)) for u in known_urls if (m := re.search(r"/status/(\d+)", u))), default=0)
             for article in articles[1 if skip_first else 0:][:20]:
-                if wanted and wanted in _normalize(article.inner_text()):
+                shown = _normalize(article.inner_text())
+                if (wanted and wanted in shown) or (bare and bare in shown):
                     href = article.locator(SELECTORS["article_link"]).first.get_attribute("href")
                     found = urljoin(self.base_url + "/", href) if href else None
-                    if found and found not in known_urls:  # never reuse a post matched earlier
+                    m = re.search(r"/status/(\d+)", found or "")
+                    if found and found not in known_urls and m and int(m.group(1)) > floor:
                         return found
         except Exception:
             return None

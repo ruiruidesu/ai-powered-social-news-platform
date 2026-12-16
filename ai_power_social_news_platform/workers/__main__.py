@@ -3,6 +3,7 @@
     python -m ai_power_social_news_platform.workers orchestrator [--once]
     python -m ai_power_social_news_platform.workers collector [--once]
     python -m ai_power_social_news_platform.workers writer [--once]
+    python -m ai_power_social_news_platform.workers studio [--once]
     python -m ai_power_social_news_platform.workers assets --story ID   (collect one story's assets now)
 
 Settings come from .env (written by db.setup): DATABASE_URL_ORCHESTRATOR,
@@ -12,8 +13,10 @@ GEMINI_MODEL (writer: verification and the Text Summarizer), and optionally TREN
 (default 5: X API dollars in any 24 h, Trends and post reads together), FFMPEG (path to
 ffmpeg.exe if it is not on PATH).
 
-The writer process also runs the studio on a thread of its own: the video step (fills Dreamina in
-the Edge window from open_x_browser.bat; the person clicks Generate) and publishing to X.
+The studio is a process of its own: the video step (fills Dreamina in the Edge window from
+open_x_browser.bat; the person clicks Generate) and publishing to X. It logs in as
+DATABASE_URL_WRITER (that login also holds news_renderer and news_publisher). Keeping it apart from
+the writer means restarting the writer never interrupts a video waiting on a Generate click.
 """
 
 import argparse
@@ -40,7 +43,7 @@ def code_version() -> str | None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Social News Desk background worker")
-    parser.add_argument("worker", choices=["orchestrator", "collector", "writer", "assets"])
+    parser.add_argument("worker", choices=["orchestrator", "collector", "writer", "studio", "assets"])
     parser.add_argument("--story", type=int, help="assets: the story to collect for")
     parser.add_argument("--once", action="store_true", help="Run one pass and exit")
     parser.add_argument("--env-file", type=Path, default=ROOT / ".env")
@@ -95,8 +98,19 @@ def main(argv: list[str] | None = None) -> int:
                 time.sleep(poll)
 
         threading.Thread(target=assets_loop, name="assets", daemon=True).start()
-        threading.Thread(target=studio_loop(db, env, poll), name="studio", daemon=True).start()
         step = writer.run_once
+    elif args.worker == "studio":
+        db = Database(setting("DATABASE_URL_WRITER", env))
+        studio = make_studio(db, env)
+        if args.once:
+            step = studio.run_once
+        else:
+            # Video and publishing each on a thread of their own: a video job waits on the person's
+            # Generate click for minutes or hours, and publishing must not wait behind it.
+            for name, stages in (("studio-render", ("render",)), ("studio-publish", ("publish",))):
+                threading.Thread(target=studio_loop(studio, stages, args.poll_seconds), name=name,
+                                 daemon=True).start()
+            step = lambda: None  # noqa: E731  (the threads do the work)
     else:
         from ..news_collector.x_client import XClient
         from .collector import Collector, CollectorConfig
@@ -120,12 +134,12 @@ def main(argv: list[str] | None = None) -> int:
         db.close()
 
 
-def studio_loop(db: Database, env, poll: float):
-    """The video step and publishing, on their own thread (they wait on the person for minutes)."""
+def make_studio(db: Database, env):
+    """The Studio with its real tools: Dreamina in the person's Edge, ffmpeg, Post Creator."""
     from ..post_creator.agent import PostCreator
     from ..post_creator.publisher import XWebPublisher
     from ..post_creator.x_browser import PlaywrightXDriver
-    from ..video_maker.dreamina import find_ffmpeg, join_videos, make_video
+    from ..video_maker.dreamina import find_ffmpeg, follow_video, join_videos, make_video, regenerations
     from .studio import Studio
 
     def ffmpeg() -> str:
@@ -145,17 +159,20 @@ def studio_loop(db: Database, env, poll: float):
                                  pause=no_prompt)
 
     publisher = XWebPublisher(driver, ROOT / "state" / "publish_log")
-    studio = Studio(db, make_video=make, join=join, publish=lambda draft, approval: PostCreator(publisher).run(draft, approval),
-                    code_version=code_version())
+    return Studio(db, make_video=make, join=join, follow=follow_video, watch=regenerations,
+                  publish=lambda draft, approval: PostCreator(publisher).run(draft, approval),
+                  code_version=code_version())
 
-    def loop() -> None:
+
+def studio_loop(studio, stages: tuple[str, ...], poll: float):
+    def run() -> None:
         while True:
             try:
-                studio.run_once()
+                studio.run_once(stages)
             except Exception as exc:   # e.g. the database restarting; try again next poll
                 logging.getLogger("newsdesk.studio").warning("studio loop: %s", exc)
             time.sleep(poll)
-    return loop
+    return run
 
 
 if __name__ == "__main__":

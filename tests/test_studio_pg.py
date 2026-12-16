@@ -18,10 +18,11 @@ class FakeDreamina:
     def __init__(self, cancel_after_ready=False):
         self.plans, self.phases, self.cancel_after_ready = [], [], cancel_after_ready
 
-    def __call__(self, plan, *, workdir, out_dir, report, keep_going):
+    def __call__(self, plan, *, workdir, out_dir, report, keep_going, exclude=frozenset()):
         from ai_power_social_news_platform.video_maker.dreamina import Cancelled, Generated
 
         self.plans.append(plan)
+        self.excluded = set(exclude)
         report("preparing")
         report("ready", cost="390", references=[r.name for r in plan.references])
         self.phases.append("ready")
@@ -33,7 +34,44 @@ class FakeDreamina:
         digest = hashlib.sha256(body).hexdigest()
         path = out_dir / f"{digest[:20]}.mp4"
         path.write_bytes(body)
-        return Generated(path, digest, 30.08, "https://cdn.example/v.mp4", "ws1")
+        record = f"rec-{len(self.plans)}"
+        return Generated(path, digest, 30.08, "https://cdn.example/v.mp4", f"ws{plan.part}", record, (record,))
+
+
+class FakeWatch:
+    """Dreamina sessions as the studio sees them: `hits` maps a workspace (or a part, for a session
+    found by its narration) to a new generation the person started there."""
+
+    def __init__(self, hits=None):
+        self.hits, self.specs = dict(hits or {}), []
+
+    def __call__(self, specs):
+        self.specs.append(specs)
+        out = []
+        for spec in specs:
+            hit = self.hits.get(spec["workspace"]) if spec["workspace"] else self.hits.get(("part", spec["part"]))
+            out.append(None if hit is None or hit in spec["known"] else
+                       {"key": hit, "state": "generating", "percent": 10, "workspace": spec["workspace"] or "ws-found"})
+        return out
+
+
+class FakeFollow:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, workspace, known, *, out_dir, report, keep_going):
+        from ai_power_social_news_platform.video_maker.dreamina import Cancelled, Generated
+
+        self.calls.append((workspace, set(known)))
+        report("generating", percent=60, workspace=workspace)
+        if not keep_going():
+            raise Cancelled("the story left the video step")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        body = b"\x00\x00\x00\x18ftypmp42regenerated" + workspace.encode() + b"y" * 2000
+        digest = hashlib.sha256(body).hexdigest()
+        path = out_dir / f"{digest[:20]}.mp4"
+        path.write_bytes(body)
+        return Generated(path, digest, 30.0, "https://cdn.example/new.mp4", workspace, "rec-new", ("rec-1", "rec-new"))
 
 
 class FakeX:
@@ -68,11 +106,12 @@ class StudioTests(unittest.TestCase):
         (self.asset_root / "story-1" / "p.png").write_bytes(b"png")
         self.render_root = root / "renders"
 
-    def studio(self, dreamina=None, x=None, join=None):
+    def studio(self, dreamina=None, x=None, join=None, watch=None, follow=None):
         from ai_power_social_news_platform.workers.studio import Studio
 
         return Studio(self.writer_db, make_video=dreamina or FakeDreamina(), publish=x or FakeX(), join=join,
-                      render_root=self.render_root, asset_root=self.asset_root, code_version="test")
+                      watch=watch, follow=follow, render_root=self.render_root, asset_root=self.asset_root,
+                      code_version="test", watch_every_s=0)
 
     def written_story(self) -> int:
         story_id = self.picked_story()
@@ -218,6 +257,89 @@ class StudioTests(unittest.TestCase):
             self.studio(fail_part_two, join=join).run_once()
             self.assertEqual(calls, [1, 2, 2])            # the retry only made part 2: part 1 was kept
             self.assertEqual(self.status(story_id), "rendered")
+
+    def in_review_story(self, dreamina=None, join=None) -> int:
+        story_id = self.written_story()
+        self.store.start_creation(story_id)
+        self.tick()
+        self.studio(dreamina, join=join).run_once()
+        self.tick()
+        self.assertEqual(self.status(story_id), "in_review")
+        return story_id
+
+    def test_a_regenerate_in_dreamina_is_followed_back_to_final_review(self) -> None:
+        story_id = self.in_review_story()
+        first = self.store.studio(story_id)["video"]
+        made = first["progress"]["made"]
+        self.assertEqual([(m["part"], m["workspace"], m["record"]) for m in made], [(1, "ws1", "rec-1")])
+
+        quiet = FakeWatch()
+        self.assertEqual(self.studio(watch=quiet).watch_once(), 0)       # nothing new in Dreamina
+        self.assertEqual(quiet.specs[0][0]["known"], {"rec-1"})
+        self.assertEqual(self.status(story_id), "in_review")
+
+        watch, follow, dreamina = FakeWatch({"ws1": "rec-new"}), FakeFollow(), FakeDreamina()
+        studio = self.studio(dreamina, watch=watch, follow=follow)
+        studio.run_once()                                   # sees the Regenerate: back to the video step
+        self.assertEqual(self.status(story_id), "rendering")
+        self.tick()
+        studio.run_once()                                   # follows it instead of filling a form
+        self.assertEqual(dreamina.plans, [])
+        self.assertEqual(follow.calls, [("ws1", {"rec-1"})])
+        self.tick()
+        self.assertEqual(self.status(story_id), "in_review")
+        video = self.store.studio(story_id)["video"]
+        self.assertNotEqual(video["file_sha256"], first["file_sha256"])
+        self.assertEqual(video["progress"]["made"][0]["record"], "rec-new")
+        self.assertEqual(self.studio(watch=watch).watch_once(), 0)       # the followed one is not new any more
+
+    def test_use_the_previous_video_while_following(self) -> None:
+        story_id = self.in_review_story()
+        first = self.store.studio(story_id)["video"]["id"]
+        watch = FakeWatch({"ws1": "rec-new"})
+        studio = self.studio(watch=watch, follow=FakeFollow())
+        studio.watch_once()
+        self.assertEqual(self.status(story_id), "rendering")
+        self.store.keep_previous_video(story_id)
+        self.assertEqual(self.status(story_id), "in_review")
+        self.assertEqual(self.store.studio(story_id)["video"]["id"], first)
+        self.tick()
+        studio.run_once()                                   # nothing to do, and the same record isn't followed again
+        self.assertEqual(self.status(story_id), "in_review")
+
+    def test_a_video_from_before_sessions_were_recorded_is_found_by_its_narration(self) -> None:
+        from dataclasses import replace
+        from unittest import mock
+
+        import ai_power_social_news_platform.workers.studio as studio_mod
+
+        real = studio_mod.build_plans
+
+        def two_parts(edit, assets, root):
+            [plan] = real(edit, assets, root)
+            return [replace(plan, part=1, parts=2), replace(plan, part=2, parts=2, prompt=plan.prompt + ["Part two."])]
+
+        def join(paths, dest):
+            dest.write_bytes(b"".join(p.read_bytes() for p in paths))
+
+        with mock.patch.object(studio_mod, "build_plans", two_parts):
+            story_id = self.in_review_story(join=join)
+            with self.writer_db.session() as s:   # what the run looked like before parts were recorded
+                s.sql("UPDATE stage_runs SET progress = progress - 'made' WHERE story_id = %(id)s AND stage = 'render'",
+                      id=story_id)
+            watch, follow, dreamina = FakeWatch({("part", 2): "rec-x"}), FakeFollow(), FakeDreamina()
+            studio = self.studio(dreamina, join=join, watch=watch, follow=follow)
+            studio.watch_once()
+            self.assertTrue(watch.specs[0][1]["markers"])     # looked for part 2 by its narration
+            self.assertEqual(self.status(story_id), "rendering")
+            self.tick()
+            studio.run_once()
+            self.assertEqual(dreamina.plans, [])               # part 1 reused from its kept file, part 2 followed
+            self.assertEqual([c[0] for c in follow.calls], ["ws-found"])
+            self.tick()
+            self.assertEqual(self.status(story_id), "in_review")
+            made = self.store.studio(story_id)["video"]["progress"]["made"]
+            self.assertEqual([(m["part"], m.get("record")) for m in made], [(1, None), (2, "rec-new")])
 
 
 if __name__ == "__main__":

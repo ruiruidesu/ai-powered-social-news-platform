@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { api, type StageRun, type Story, type Studio } from "@/lib/api";
+import { api, type MadePart, type StageRun, type Story, type Studio } from "@/lib/api";
 import { ago, clock } from "@/lib/format";
 import { usePoll } from "@/lib/usePoll";
 
@@ -12,6 +12,9 @@ export function StudioCard({ story, postText, onChanged }: { story: Story; postT
   const { data, error, reload } = usePoll<Studio>(() => api.studio(story.id), 3_000, [story.id, story.status]);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // Asked on the page, not with window.confirm: while the studio drives this Edge window (Dreamina,
+  // X), the browser's own dialogs are dismissed by the automation before you see them.
+  const [confirming, setConfirming] = useState(false);
 
   async function act(kind: string, call: () => Promise<unknown>) {
     setBusy(kind);
@@ -39,12 +42,21 @@ export function StudioCard({ story, postText, onChanged }: { story: Story; postT
         <>
           <div className="stat-label">Making the video in Dreamina</div>
           <RenderState run={render} busy={busy} onOpen={() => act("open", () => api.openDreamina(story.id))} />
-          <div className="row">
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            {video && (
+              <button type="button" className="btn" disabled={busy !== null}
+                      onClick={() => act("keep", () => api.keepPreviousVideo(story.id))}>
+                {busy === "keep" ? "Going back…" : "Use the previous video"}
+              </button>
+            )}
             <button type="button" className="btn" disabled={busy !== null}
                     onClick={() => act("back", () => api.backToScript(story.id))}>
               {busy === "back" ? "Going back…" : "← Back to the script"}
             </button>
-            <span className="hint">Stops waiting for Dreamina; the filled form stays in your Edge.</span>
+            <span className="hint">
+              {video ? "Back to final review with the video you saw before, or back to the script. " : "Stops waiting for Dreamina. "}
+              Dreamina keeps whatever it is making.
+            </span>
           </div>
         </>
       )}
@@ -63,6 +75,7 @@ export function StudioCard({ story, postText, onChanged }: { story: Story; postT
               <div className="hint">
                 Dreamina video · {video.duration_s ? `${Number(video.duration_s).toFixed(1)} s` : "length unknown"} · saved {ago(video.created_at)}
               </div>
+              <ShortParts made={video.progress?.made} />
               {postText && (
                 <>
                   <div className="stat-label" style={{ marginTop: 4 }}>X post</div>
@@ -75,21 +88,36 @@ export function StudioCard({ story, postText, onChanged }: { story: Story; postT
                   <div className="banner" role="status">
                     Check the text in every screenshot: Dreamina redraws its references and can change words or numbers.
                   </div>
-                  <div className="row" style={{ flexWrap: "wrap" }}>
-                    <button type="button" className="btn btn-primary" disabled={busy !== null}
-                            onClick={() => {
-                              if (window.confirm("Post this video and text to X from your Edge window? It will be public.")) {
-                                void act("approve", () => api.approvePublish(story.id, ""));
-                              }
-                            }}>
-                      {busy === "approve" ? "Approving…" : "Approve and publish to X →"}
-                    </button>
-                    <button type="button" className="btn" disabled={busy !== null}
-                            onClick={() => act("again", () => api.renderAgain(story.id))}>
-                      {busy === "again" ? "Starting…" : "Make the video again"}
-                    </button>
-                  </div>
-                  <span className="hint">To change the script instead, use “Rewrite with this note” in the drafts below.</span>
+                  {confirming ? (
+                    <div className="banner info" role="alertdialog" aria-label="Confirm publishing"
+                         style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      <strong>Post this video and text to X from your Edge window? It will be public.</strong>
+                      <div className="row" style={{ flexWrap: "wrap" }}>
+                        <button type="button" className="btn btn-primary" disabled={busy !== null} autoFocus
+                                onClick={() => act("approve", () => api.approvePublish(story.id, "")).then(() => setConfirming(false))}>
+                          {busy === "approve" ? "Approving…" : "Yes, publish to X"}
+                        </button>
+                        <button type="button" className="btn" disabled={busy !== null} onClick={() => setConfirming(false)}>
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="row" style={{ flexWrap: "wrap" }}>
+                      <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={() => setConfirming(true)}>
+                        Approve and publish to X →
+                      </button>
+                      <button type="button" className="btn" disabled={busy !== null}
+                              onClick={() => act("again", () => api.renderAgain(story.id))}>
+                        {busy === "again" ? "Starting…" : "Make the video again"}
+                      </button>
+                    </div>
+                  )}
+                  <span className="hint">
+                    Want other settings, say another model? Change them in that video’s Dreamina page and click
+                    Regenerate there: this page follows the new generation and shows the new video here.
+                    “Make the video again” fills a fresh form instead. To change the script, use “Rewrite with this note” in the drafts below.
+                  </span>
                 </>
               )}
               {(status === "approved" || status === "publishing") && <PublishState run={publish} />}
@@ -106,6 +134,22 @@ export function StudioCard({ story, postText, onChanged }: { story: Story; postT
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** A part much shorter than its script (e.g. Dreamina's length reset to 4 s with another model): narration gets lost. */
+function ShortParts({ made }: { made?: MadePart[] }) {
+  const short = (made ?? []).filter((m) => m.planned_s && m.duration_s && m.duration_s < m.planned_s - 1.5);
+  if (short.length === 0) return null;
+  return (
+    <div className="banner" role="alert">
+      {short.map((m) => (
+        <div key={m.part}>
+          {(made?.length ?? 1) > 1 ? `Part ${m.part}` : "The video"} is {m.duration_s!.toFixed(1)} s, but its script is {m.planned_s} s:
+          some shots and narration are probably missing. Check the length setting in Dreamina before you regenerate.
+        </div>
+      ))}
     </div>
   );
 }
@@ -129,6 +173,7 @@ function RenderState({ run, busy, onOpen }: { run: StageRun | null; busy: string
     </span>
   );
   if (p?.phase === "joining") return <p style={{ margin: 0 }}>Joining the {p.parts} parts into one video…</p>;
+  if (p?.follow) return <FollowState p={p} part={part} onOpen={onOpen} busy={busy} />;
   if (!p || p.phase === "preparing") {
     return (
       <>
@@ -178,12 +223,56 @@ function RenderState({ run, busy, onOpen }: { run: StageRun | null; busy: string
   return <p style={{ margin: 0 }}>{part}Saving the video…</p>;
 }
 
+/** Back from final review because the person clicked Regenerate in Dreamina: this follows that generation. */
+function FollowState({ p, part, onOpen, busy }: { p: NonNullable<StageRun["progress"]>; part: string; onOpen: () => void; busy: string | null }) {
+  const pct = p.percent ?? 0;
+  let body;
+  if (p.phase === "generating") {
+    body = (
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <span>{part}Following your Regenerate in Dreamina… {p.percent != null ? `${pct}%` : ""}</span>
+        <div style={{ height: 8, background: "#eee", borderRadius: 4, overflow: "hidden" }}>
+          <div style={{ width: `${pct}%`, height: "100%", background: "var(--accent, #1a73e8)" }} />
+        </div>
+        <span className="hint">When it is done the new {(p.parts ?? 1) > 1 ? "part is joined with the others and the" : ""} video comes back to final review.</span>
+      </div>
+    );
+  } else if (p.phase === "failed_in_dreamina") {
+    body = (
+      <div className="banner" role="alert">
+        {part}Dreamina says this regeneration failed. Click Regenerate there again (this page keeps following),
+        or use the previous video.
+      </div>
+    );
+  } else if (p.phase === "saving") {
+    body = <p style={{ margin: 0 }}>{part}Saving the new video…</p>;
+  } else {
+    body = <p style={{ margin: 0 }}>{part}You regenerated this in Dreamina. Waiting for the new generation there…</p>;
+  }
+  return (
+    <>
+      {body}
+      <div className="row">
+        <button type="button" className="btn" disabled={busy !== null} onClick={onOpen}>
+          {busy === "open" ? "Opening…" : "Show Dreamina in my Edge"}
+        </button>
+      </div>
+    </>
+  );
+}
+
 function PublishState({ run }: { run: StageRun | null }) {
   if (!run || run.status === "queued" && run.attempt === 1) return <span>Approved. Publishing to X from your Edge shortly…</span>;
   if (run.status === "running") return <span>Posting to X in your Edge… <span className="hint">started {ago(run.started_at)}</span></span>;
   if (run.status === "dead") return <div className="banner" role="alert">Publishing gave up: {run.last_error ?? run.error}</div>;
   if (run.status === "queued" || run.status === "failed") {
-    return <div className="banner" role="alert">Attempt {run.attempt - 1} failed: {run.last_error}. Trying again at {clock(run.run_after)}.</div>;
+    const due = run.run_after && new Date(run.run_after).getTime() <= Date.now();
+    return (
+      <div className="banner" role="alert">
+        Attempt {run.attempt - 1} failed: {run.last_error}.{" "}
+        {due ? "Trying again now; if this stays, check that the writer worker is running." : `Trying again at ${clock(run.run_after)}.`}
+      </div>
+    );
   }
   return <span>Done.</span>;
 }

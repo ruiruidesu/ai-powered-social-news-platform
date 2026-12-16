@@ -646,8 +646,11 @@ UPDATE stage_runs SET progress = %(progress)s, lease_expires_at = now() + %(leas
 RETURNING id;
 
 -- name: Q93_entered_status
--- The event that put the story in its status now: one visit to a step (retries within it share it).
-SELECT max(id) AS event_id FROM story_events WHERE story_id = %(story_id)s AND to_status = %(status)s::story_status;
+-- The event that put the story in its status now: one visit to a step (retries within it share it),
+-- where it came from and who moved it.
+SELECT id AS event_id, from_status::text AS from_status, actor
+  FROM story_events WHERE story_id = %(story_id)s AND to_status = %(status)s::story_status
+ ORDER BY id DESC LIMIT 1;
 
 -- name: Q94_published
 -- Every published story: the main post, its source replies and the video that was approved.
@@ -702,3 +705,21 @@ SELECT p.position, p.text, p.status::text AS status, p.x_post_id, p.url, p.confi
   FROM publications p
  WHERE p.approval_id = (SELECT max(approval_id) FROM publications WHERE story_id = %(story_id)s)
  ORDER BY p.position;
+
+-- name: Q95_review_videos
+-- Stories in final review: the progress of the run that made the video (its parts' Dreamina sessions),
+-- and every render run's progress (the generations already used, seen or followed).
+SELECT s.id AS story_id,
+       (SELECT r.progress FROM artifacts a JOIN stage_runs r ON r.id = a.stage_run_id
+         WHERE a.story_id = s.id AND a.kind = 'video' ORDER BY a.id DESC LIMIT 1) AS progress,
+       (SELECT jsonb_agg(jsonb_build_object('id', r.id, 'progress', r.progress) ORDER BY r.id)
+          FROM stage_runs r WHERE r.story_id = s.id AND r.stage = 'render' AND r.progress IS NOT NULL) AS history
+  FROM stories s WHERE s.status = 'in_review';
+
+-- name: Q96_render_history
+SELECT id, progress FROM stage_runs
+ WHERE story_id = %(story_id)s AND stage = 'render' AND progress IS NOT NULL ORDER BY id;
+
+-- name: Q97_rendering_visits
+-- Every visit to the video step, newest first (a kept part file is named after its visit).
+SELECT id FROM story_events WHERE story_id = %(story_id)s AND to_status = 'rendering' ORDER BY id DESC;

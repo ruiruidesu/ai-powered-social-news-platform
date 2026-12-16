@@ -142,7 +142,8 @@ export interface StageRun {
 
 /** What the video step is doing: filling Dreamina, waiting for the person's Generate, generating, saving. */
 export interface RenderProgress {
-  phase: "preparing" | "ready" | "generating" | "saving" | "joining" | "done";
+  phase: "preparing" | "ready" | "generating" | "saving" | "joining" | "done"
+    | "following" | "failed_in_dreamina" | "waiting_regenerate";
   part?: number; // a script over 30 s is made as several Dreamina videos, then joined
   parts?: number;
   parts_done?: number;
@@ -152,12 +153,26 @@ export interface RenderProgress {
   settings?: { model: string; mode: string; ratio: string; resolution: string; duration_s: number };
   prompt?: string;
   workspace?: string;
+  follow?: boolean; // back from final review: following a Regenerate clicked in Dreamina
+  following?: { part: number; workspace: string; record: string };
+  made?: MadePart[];
+}
+
+/** One finished part: the Dreamina session it was made in, and its length against the script's. */
+export interface MadePart {
+  part: number;
+  workspace?: string | null;
+  planned_s?: number;
+  duration_s?: number | null;
 }
 
 export interface Studio {
   render: StageRun | null;
   publish: StageRun | null;
-  video: { id: number; file_url: string; file_sha256: string; duration_s: string | null; created_at: string } | null;
+  video: {
+    id: number; file_url: string; file_sha256: string; duration_s: string | null; created_at: string;
+    progress: RenderProgress | null;
+  } | null;
   publications: { position: number; text: string; status: string; x_post_id: string | null; url: string | null }[];
 }
 
@@ -376,6 +391,7 @@ export const api = {
   openDreamina: (id: number) => post<{ url: string }>(`/api/stories/${id}/open-dreamina`),
   approvePublish: (id: number, note: string) => post<void>(`/api/stories/${id}/approve-publish`, { note: note || null }),
   renderAgain: (id: number) => post<void>(`/api/stories/${id}/render-again`),
+  keepPreviousVideo: (id: number) => post<void>(`/api/stories/${id}/keep-previous-video`),
   requestChanges: (id: number, note: string) => post<void>(`/api/stories/${id}/request-changes`, { note: note || null }),
   assets: (id: number) => request<AssetArea>(`/api/stories/${id}/assets`),
   collectAssets: (id: number) => post<{ queued: boolean }>(`/api/stories/${id}/collect-assets`),

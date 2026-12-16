@@ -18,12 +18,15 @@ from __future__ import annotations
 import base64
 import math
 import mimetypes
+import logging
 import re
+import sys
 import shutil
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+log = logging.getLogger("newsdesk.dreamina")
 CDP_URL = "http://127.0.0.1:9333"
 HOME_URL = "https://dreamina.capcut.com/ai-tool/home"
 MAX_REFERENCES = 50
@@ -70,6 +73,37 @@ class Generated:
     duration_s: float | None
     source_url: str
     workspace: str | None
+    record: str | None = None        # Dreamina's id for this one generation in the session
+    seen: tuple[str, ...] = ()       # every generation the session showed then (none of them is new later)
+
+
+# One generation in a Dreamina session ("record"), read from the page's own attributes, never its
+# text: Edge may translate the page. The newest is last. A pending card holds a decorative video too.
+RECORDS_JS = """() => [...document.querySelectorAll('[data-generated-record-key]')].map(r => {
+  const st = r.querySelector('[data-ccfmp-feed-data-status]');
+  const status = st ? st.getAttribute('data-ccfmp-feed-data-status') : null;
+  const v = [...r.querySelectorAll('video')].find(v => /^https?:/.test(v.currentSrc || v.src || '')
+                                                   && !/\\/static\\//.test(v.currentSrc || v.src));
+  const badge = r.querySelector('[class*=progress-badge]');
+  const pct = badge ? (badge.textContent.match(/(\\d{1,3})\\s*%/) || [])[1] : null;
+  const state = status === 'pending' ? 'generating' : status === 'error' ? 'failed' : v ? 'done' : 'loading';
+  return {key: r.getAttribute('data-generated-record-key'), state, percent: pct ? +pct : null,
+          src: state === 'done' ? (v.currentSrc || v.src) : null,
+          duration: state === 'done' && isFinite(v.duration) ? v.duration : null};
+})"""
+
+
+def records(page) -> list[dict]:
+    """The generations a Dreamina session page shows, oldest first: key, state, percent, src, duration."""
+    try:
+        return page.evaluate(RECORDS_JS)
+    except Exception:   # a tab closing or navigating
+        return []
+
+
+def workspace_of(url: str) -> str | None:
+    m = re.search(r"workspace=(\w+)", url)
+    return m.group(1) if m else None
 
 
 @dataclass(frozen=True)
@@ -111,6 +145,11 @@ class Plan:
 
     def prompt_text(self) -> str:
         return "".join(p if isinstance(p, str) else f"@{p.name}" for p in self.prompt)
+
+
+def narration_markers(plan: Plan) -> tuple[str, ...]:
+    """The part's narration lines: they identify its Dreamina session, whatever else is on the page."""
+    return tuple(re.findall(r'Narration: "([^"]+)"', plan.prompt_text()))
 
 
 def mmss(s: float) -> str:
@@ -320,8 +359,9 @@ class DreaminaForm:
             self._pw.stop()
             raise EdgeNotOpen("Edge isn't open for automation: double-click open_x_browser.bat first") from e
         pages = [p for c in self._browser.contexts for p in c.pages if "dreamina.capcut.com" in p.url]
-        # The form's tab: one on the home page, so a tab showing a finished session is left as it is.
-        pages = [p for p in pages if "/ai-tool/home" in p.url] or pages
+        # The form's tab: one on the home page. A tab showing a session is never taken over: it may be
+        # a generation the person started from an earlier form, still running.
+        pages = [p for p in pages if "/ai-tool/home" in p.url]
         if pages:
             self.page = pages[-1]
         else:
@@ -332,23 +372,52 @@ class DreaminaForm:
         self.form = self.page.locator(SELECTORS["form"]).first
 
     def go_home(self) -> None:
-        """Start from the home page: Generate there opens a new session holding only this video."""
+        """Start from the home page: Generate there opens a new session holding only this video.
+        The form is found by its English labels, so a tab Edge translates (it keeps translating a
+        tab once asked) is left as it is and the form is filled in a fresh tab instead."""
         self.page.goto(HOME_URL, wait_until="domcontentloaded")
         self.page.locator(SELECTORS["form"]).first.wait_for(timeout=30000)
+        self.page.wait_for_timeout(2000)   # Edge translates a moment after the page loads
+        if not (self.page.evaluate("document.documentElement.lang") or "en").lower().startswith("en"):
+            self.page = self.page.context.new_page()
+            self.page.goto(HOME_URL, wait_until="domcontentloaded")
+            self.page.bring_to_front()
+            self.page.locator(SELECTORS["form"]).first.wait_for(timeout=30000)
         self.form = self.page.locator(SELECTORS["form"]).first
+        # an earlier attempt's form still filled in another tab would invite a second Generate: clear it
+        for other in self.page.context.pages:
+            if other is not self.page and "dreamina.capcut.com/ai-tool/home" in other.url:
+                try:
+                    if 'Narration: "' in other.locator("body").inner_text(timeout=3000):
+                        other.goto(HOME_URL, wait_until="domcontentloaded")
+                except Exception:
+                    pass
 
-    def wait_for_video(self, report, keep_going, *, markers: tuple[str, ...] = (), click_timeout_s: float = 3 * 3600,
-                       generate_timeout_s: float = 3600, poll_s: float = 5) -> tuple[str, float | None, str | None]:
-        """Wait for the person to click Generate, follow the progress, return the finished video's URL.
+    def _holds(self, page, markers: tuple[str, ...]) -> bool:
+        """The session shown in `page` was made from this script: every narration line is on it."""
+        if not markers:
+            return True
+        try:
+            text = re.sub(r"\s+", " ", page.locator("body").inner_text())
+        except Exception:   # a tab closing or navigating
+            return False
+        return all(re.sub(r"\s+", " ", m) in text for m in markers)
 
-        Counts a session we saw generating in the form's tab, or a finished session open in any tab whose
-        prompt holds every one of `markers` (this script's narration lines): a video made earlier from the
-        same script. Any other video is not ours.
+    def wait_for_video(self, report, keep_going, *, markers: tuple[str, ...] = (), exclude: set[str] = frozenset(),
+                       click_timeout_s: float = 3 * 3600, generate_timeout_s: float = 3600,
+                       poll_s: float = 5) -> dict:
+        """Wait for the person to click Generate, follow the progress, return the finished generation.
+
+        Counts a generation we saw start in the form's tab, or a finished session open in any tab whose
+        page holds every one of `markers` (this script's narration lines): a video made earlier from the
+        same script. Generations in `exclude` (used before) never count. Any other video is not ours.
         `report(phase, **details)` is called on every change; `keep_going()` False cancels.
+        Returns {src, duration, workspace, record, seen}.
         """
         import time
         started, generating_since = time.monotonic(), None
         watched: str | None = None
+        ours: set[str] = set()   # sessions seen to hold this script (a False is checked again: pages load late)
         last: tuple | None = None
         beat = time.monotonic()
         while True:
@@ -357,30 +426,27 @@ class DreaminaForm:
             if last is not None and time.monotonic() - beat > 60:   # keeps the job's lease while it waits
                 report(last[0], **({"percent": int(last[1])} if last[0] == "generating" and last[1] else {}))
                 beat = time.monotonic()
-            url = self.page.url
-            workspace = re.search(r"workspace=(\w+)", url)
-            workspace = workspace.group(1) if workspace else None
-            text = self.page.locator("body").inner_text() if "/ai-tool/generate" in url else ""
-            busy = "Generating..." in text or "Dreaming" in text
-            failed = re.search(r"(?i)(generation failed|failed to generate|couldn.t generate|violat\w+)", text)
-            if "/ai-tool/generate" in url and busy:
+            workspace = workspace_of(self.page.url)
+            recs = records(self.page) if "/ai-tool/generate" in self.page.url else []
+            new = [r for r in recs if r["key"] not in exclude]
+            newest = new[-1] if new else None
+            if newest and workspace not in ours and self._holds(self.page, markers):
+                ours.add(workspace)
+            if newest and workspace not in ours:
+                newest = None   # the person is looking at another session in this tab: not this video
+            if newest and newest["state"] == "generating":
                 watched = watched or workspace
                 generating_since = generating_since or time.monotonic()
-                pct = re.search(r"(\d{1,3})%\s*Dreaming", text)
-                state = ("generating", pct.group(1) if pct else None)
+                state = ("generating", newest["percent"])
                 if state != last:
-                    report("generating", percent=int(pct.group(1)) if pct else None, workspace=workspace)
+                    report("generating", percent=newest["percent"], workspace=workspace)
                     last = state
-            elif watched and workspace == watched and failed:
-                raise DreaminaError(f"Dreamina says: {failed.group(0)}")
-            elif watched and workspace == watched:
-                video = self.page.evaluate("""() => { const v = [...document.querySelectorAll('video')]
-                    .find(v => (v.currentSrc || v.src || '').startsWith('http'));
-                    return v ? {src: v.currentSrc || v.src, d: v.duration} : null; }""")
-                if video:
-                    d = video["d"]
-                    return video["src"], (float(d) if d and d == d and d != float("inf") else None), workspace
-            elif (earlier := self._finished_session(markers)) is not None:
+            elif newest and watched == workspace and newest["state"] == "failed":
+                raise DreaminaError("Dreamina says the generation failed")
+            elif newest and newest["state"] == "done":
+                return {"src": newest["src"], "duration": newest["duration"], "workspace": workspace,
+                        "record": newest["key"], "seen": [r["key"] for r in recs]}
+            elif (earlier := self._finished_session(markers, exclude)) is not None:
                 return earlier
             elif last is None or last[0] != "ready":
                 report("ready")
@@ -391,32 +457,38 @@ class DreaminaForm:
                 raise DreaminaError("Dreamina has been generating for over an hour")
             self.page.wait_for_timeout(int(poll_s * 1000))
 
-    def _finished_session(self, markers: tuple[str, ...]) -> tuple[str, float | None, str | None] | None:
-        """A finished Dreamina session, open in any tab, made from this very script (every marker in its prompt)."""
+    def _finished_session(self, markers: tuple[str, ...], exclude: set[str] = frozenset(),
+                          states: tuple[str, ...] = ("done",)) -> dict | None:
+        """A Dreamina session, open in any tab, made from this very script (every marker on its page),
+        whose newest generation not used before is in `states`."""
         if not markers:
             return None
-        norm = lambda t: re.sub(r"\s+", " ", t)
         for page in [p for p in self.page.context.pages if "dreamina.capcut.com/ai-tool/generate" in p.url]:
-            try:
-                text = norm(page.locator("body").inner_text())
-            except Exception:   # a tab closing or navigating
+            recs = records(page)
+            new = [r for r in recs if r["key"] not in exclude]
+            if not new or new[-1]["state"] not in states:
                 continue
-            if "Generating..." in text or "Dreaming" in text or not all(norm(m) in text for m in markers):
-                continue
-            video = page.evaluate("""() => { const v = [...document.querySelectorAll('video')]
-                .filter(v => (v.currentSrc || v.src || '').startsWith('http') && isFinite(v.duration)).pop();
-                return v ? {src: v.currentSrc || v.src, d: v.duration} : null; }""")
-            if video:
-                workspace = re.search(r"workspace=(\w+)", page.url)
-                return video["src"], float(video["d"]), workspace.group(1) if workspace else None
+            if self._holds(page, markers):
+                return {"src": new[-1]["src"], "duration": new[-1]["duration"], "workspace": workspace_of(page.url),
+                        "record": new[-1]["key"], "seen": [r["key"] for r in recs]}
         return None
 
     def download(self, url: str, dest: Path) -> None:
-        """Save the finished video with the browser's own session (the person's Dreamina sign-in)."""
-        response = self.page.context.request.get(url, timeout=300000)
-        if not response.ok:
-            raise DreaminaError(f"downloading the video failed: HTTP {response.status}")
-        body = response.body()
+        """Save the finished video. Its address is a signed CDN link, so a plain download works and
+        doesn't depend on the tab (one made through the browser is cut off when the person clicks
+        around in Dreamina meanwhile); the browser's own session is the fallback."""
+        import urllib.request
+
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://dreamina.capcut.com/"})
+            with urllib.request.urlopen(req, timeout=300) as r:
+                body = r.read()
+        except OSError as exc:
+            log.info("plain download failed (%s); trying through the browser", exc)
+            response = self.page.context.request.get(url, timeout=300000)
+            if not response.ok:
+                raise DreaminaError(f"downloading the video failed: HTTP {response.status}")
+            body = response.body()
         if len(body) < 1000:
             raise DreaminaError("the downloaded video is empty")
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -652,7 +724,7 @@ def bring_to_front(cdp_url: str = CDP_URL) -> str:
 
 
 def make_video(plan: Plan, *, ffmpeg: str, workdir: Path, out_dir: Path, report, keep_going,
-               cdp_url: str = CDP_URL) -> Generated:
+               exclude: set[str] = frozenset(), cdp_url: str = CDP_URL) -> Generated:
     """The whole video step in the person's Edge: fill the form, wait for their Generate, save the video."""
     import hashlib
 
@@ -660,20 +732,182 @@ def make_video(plan: Plan, *, ffmpeg: str, workdir: Path, out_dir: Path, report,
     report("preparing")
     form = DreaminaForm(cdp_url)
     try:
+        # this part may already be generating or made, from an earlier attempt's form: take that one,
+        # never a second Generate for the same part
+        started = form._finished_session(narration_markers(plan), set(exclude), states=("generating", "done"))
+        if started is not None:
+            form.close()
+            form = None
+            return follow_video(started["workspace"], set(exclude), out_dir=out_dir, report=report,
+                                keep_going=keep_going, cdp_url=cdp_url)
         form.go_home()
         form.fill(plan)
         report("ready", cost=form.cost(), references=[r.name for r in plan.references],
                settings=plan.settings.__dict__, prompt=plan.prompt_text())
-        markers = tuple(re.findall(r'Narration: "([^"]+)"', plan.prompt_text()))
-        src, duration, workspace = form.wait_for_video(
+        markers = narration_markers(plan)
+        found = form.wait_for_video(
             lambda phase, **d: report(phase, cost=form.cost() if phase == "ready" else None, **d), keep_going,
-            markers=markers)
-        report("saving")
-        tmp = out_dir / "download.part"
-        form.download(src, tmp)
-        digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
-        dest = out_dir / f"{digest[:20]}.mp4"
-        tmp.replace(dest)
-        return Generated(dest, digest, duration, src, workspace)
+            markers=markers, exclude=set(exclude))
+        report("saving", workspace=found["workspace"])
+        return _save(form, found, out_dir)
+    finally:
+        if form is not None:
+            form.close()
+
+
+def _save(form: "DreaminaForm", found: dict, out_dir: Path) -> Generated:
+    import hashlib
+
+    tmp = out_dir / "download.part"
+    form.download(found["src"], tmp)
+    digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+    dest = out_dir / f"{digest[:20]}.mp4"
+    tmp.replace(dest)
+    return Generated(dest, digest, found["duration"], found["src"], found["workspace"], found["record"],
+                     tuple(found["seen"]))
+
+
+def _session_url(workspace: str) -> str:
+    return f"https://dreamina.capcut.com/ai-tool/generate?workspace={workspace}"
+
+
+def regenerations(specs: list[dict], cdp_url: str = CDP_URL, timeout_s: float = 45) -> list[dict | None]:
+    """`_read_regenerations` with a time limit, in a child process: attaching to the person's Edge must
+    never hang the studio, and while anything is attached Edge's own dialogs (confirm/alert) on every
+    tab are dismissed by the automation. Nothing starts while no Dreamina session tab is open."""
+    import json
+    import subprocess
+    import sys
+    import urllib.request
+
+    out: list[dict | None] = [None] * len(specs)
+    try:
+        with urllib.request.urlopen(f"{cdp_url}/json/list", timeout=3) as r:
+            tabs = json.load(r)
+    except (OSError, ValueError):
+        return out
+    if not any("dreamina.capcut.com/ai-tool/generate" in t.get("url", "") for t in tabs):
+        return out
+    payload = json.dumps({"cdp_url": cdp_url, "specs": [{**s, "known": sorted(s["known"]), "markers": list(s.get("markers") or ())}
+                                                        for s in specs]})
+    try:
+        done = subprocess.run([sys.executable, "-m", "ai_power_social_news_platform.video_maker.watch"],
+                              input=payload, capture_output=True, text=True, encoding="utf-8", timeout=timeout_s,
+                              cwd=Path(__file__).resolve().parents[2])
+    except subprocess.TimeoutExpired:
+        log.warning("checking Dreamina for regenerations took over %ss; skipped", timeout_s)
+        return out
+    if done.returncode != 0:
+        log.warning("checking Dreamina for regenerations failed: %s", done.stderr.strip()[-300:])
+        return out
+    return json.loads(done.stdout)
+
+
+def _watch_main() -> int:
+    """Child process for `regenerations`: specs as JSON on stdin, results as JSON on stdout."""
+    import json
+
+    data = json.loads(sys.stdin.read())
+    specs = [{**s, "known": set(s["known"]), "markers": tuple(s["markers"])} for s in data["specs"]]
+    sys.stdout.write(json.dumps(_read_regenerations(specs, data["cdp_url"])))
+    return 0
+
+
+def _read_regenerations(specs: list[dict], cdp_url: str = CDP_URL) -> list[dict | None]:
+    """For each part {workspace, markers, known}: a generation in its Dreamina session newer than the
+    ones in `known`, i.e. a Regenerate the person clicked there. The session is found by `workspace`,
+    or, for a video made before sessions were recorded, by the part's narration lines on the page.
+    Looks only at tabs already open in their Edge, and attaches only when a session tab is open.
+    Returns per spec the newest new record (key, state, percent, workspace) if it is generating or
+    done; a failed one is not followed. Runs in a child process (see `regenerations`)."""
+    import json
+    import urllib.request
+
+    out: list[dict | None] = [None] * len(specs)
+    try:
+        with urllib.request.urlopen(f"{cdp_url}/json/list", timeout=3) as r:
+            tabs = json.load(r)
+    except (OSError, ValueError):
+        return out
+    open_ws = {workspace_of(t.get("url", "")) for t in tabs if "dreamina.capcut.com/ai-tool/generate" in t.get("url", "")}
+    if not any(s["workspace"] in open_ws if s.get("workspace") else (open_ws and s.get("markers")) for s in specs):
+        return out
+    from playwright.sync_api import Error, sync_playwright
+
+    norm = lambda t: re.sub(r"\s+", " ", t)
+    with sync_playwright() as pw:
+        try:
+            browser = pw.chromium.connect_over_cdp(cdp_url)
+        except Error:
+            return out
+        pages = [p for c in browser.contexts for p in c.pages if "dreamina.capcut.com/ai-tool/generate" in p.url]
+        texts: dict[int, str] = {}
+
+        def text(i: int) -> str:
+            if i not in texts:
+                try:
+                    texts[i] = norm(pages[i].locator("body").inner_text())
+                except Exception:
+                    texts[i] = ""
+            return texts[i]
+
+        for n, spec in enumerate(specs):
+            for i, page in enumerate(pages):
+                ws = workspace_of(page.url)
+                if spec.get("workspace"):
+                    if ws != spec["workspace"]:
+                        continue
+                elif not spec.get("markers") or not all(norm(m) in text(i) for m in spec["markers"]):
+                    continue
+                new = [r for r in records(page) if r["key"] not in spec["known"]]
+                if new and new[-1]["state"] in ("generating", "done"):
+                    out[n] = {**new[-1], "workspace": ws}
+                    break
+    return out
+
+
+def follow_video(workspace: str, known: set[str], *, out_dir: Path, report, keep_going,
+                 cdp_url: str = CDP_URL, timeout_s: float = 3 * 3600, poll_s: float = 5) -> Generated:
+    """Follow a generation the person started themselves in one Dreamina session (Regenerate, maybe with
+    another model): the newest one there that isn't in `known`. A failed one is reported and waited
+    past, since they may click Regenerate again. Saves it when done."""
+    import time
+
+    form = DreaminaForm.__new__(DreaminaForm)
+    from playwright.sync_api import Error, sync_playwright
+
+    form._pw = sync_playwright().start()
+    try:
+        try:
+            form._browser = form._pw.chromium.connect_over_cdp(cdp_url)
+        except Error as e:
+            raise EdgeNotOpen("Edge isn't open for automation: double-click open_x_browser.bat first") from e
+        pages = [p for c in form._browser.contexts for p in c.pages
+                 if workspace_of(p.url) == workspace and "/ai-tool/generate" in p.url]
+        if pages:
+            form.page = pages[-1]
+        else:
+            form.page = form._browser.contexts[0].new_page()
+            form.page.goto(_session_url(workspace), wait_until="domcontentloaded")
+        started, last, beat = time.monotonic(), None, time.monotonic()
+        while True:
+            if not keep_going():
+                raise Cancelled("the story left the video step")
+            recs = records(form.page)
+            new = [r for r in recs if r["key"] not in known]
+            newest = new[-1] if new else None
+            state = (newest["state"], newest["percent"], newest["key"]) if newest else ("waiting", None, None)
+            if newest and newest["state"] == "done":
+                report("saving", workspace=workspace)
+                return _save(form, {**newest, "workspace": workspace, "record": newest["key"],
+                                    "seen": [r["key"] for r in recs]}, out_dir)
+            if state != last or time.monotonic() - beat > 60:   # the heartbeat keeps the job's lease
+                phase = {"generating": "generating", "failed": "failed_in_dreamina"}.get(state[0], "waiting_regenerate")
+                report(phase, percent=state[1] if phase == "generating" else None, workspace=workspace)
+                last, beat = state, time.monotonic()
+            if time.monotonic() - started > timeout_s:
+                raise DreaminaError("no new video in that Dreamina session for three hours")
+            form.page.wait_for_timeout(int(poll_s * 1000))
     finally:
         form.close()
+

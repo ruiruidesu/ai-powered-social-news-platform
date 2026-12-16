@@ -140,9 +140,12 @@ cd frontend; npm install; cd ..
 |---|---|---|
 | 1 | `.\.venv\Scripts\python -m ai_power_social_news_platform.workers orchestrator` | 排任务、推进状态 |
 | 2 | `.\.venv\Scripts\python -m ai_power_social_news_platform.workers collector` | 拉 X Trends、搜帖子（会花 X API 费用） |
-| 3 | `.\.venv\Scripts\python -m ai_power_social_news_platform.workers writer` | 联网核实和写稿（会花 Gemini 费用） |
-| 4 | `.\.venv\Scripts\python -m ai_power_social_news_platform.api` | API，127.0.0.1:8000 |
-| 5 | `cd frontend; npm run dev` | 打开 http://localhost:3000 |
+| 3 | `.\.venv\Scripts\python -m ai_power_social_news_platform.workers writer` | 联网核实、收集素材、写稿（会花 Gemini 费用） |
+| 4 | `.\.venv\Scripts\python -m ai_power_social_news_platform.workers studio` | 即梦做视频、发布到 X（用 `open_x_browser.bat` 打开的 Edge） |
+| 5 | `.\.venv\Scripts\python -m ai_power_social_news_platform.api` | API，127.0.0.1:8000 |
+| 6 | `cd frontend; npm run dev` | 打开 http://localhost:3000 |
+
+writer 和 studio 分开：改了写稿或核实的代码只需重启 writer，不会打断正在等你在即梦点 Generate 的视频。studio 用 writer 的数据库登录，不用另建账号。
 
 只想看界面、不想花 X 的钱：先别开窗口 2。
 
@@ -176,12 +179,13 @@ $env:NEWSDESK_TEST_ENV="state\test.env"; $env:NEWSDESK_TEST_ADMIN_URL="postgresq
 
 ## 即梦（Dreamina）视频与发布：全程
 
-确认文稿后（Making video），writer 进程里的 studio 线程自动接手，用 `open_x_browser.bat` 打开的 Edge（先在里面登录即梦和 X）：
+确认文稿后（Making video），studio 进程自动接手，用 `open_x_browser.bat` 打开的 Edge（先在里面登录即梦和 X）：
 
 1. 填好即梦表单：设置、上传剪辑脚本用到的素材、逐镜头提示词。稿子页面显示“All assets are ready in Dreamina”、积分，和 **Open Dreamina in my Edge** 按钮。
 2. **你在即梦里检查表单并点 Generate**（花积分的这一下始终由你点）。页面显示生成进度；超过 30 秒的稿子分几段，页面会写明第几段。
 3. 生成完，视频下载到 `state/renders/story-<id>/`，稿子进入 Final review，页面上直接预览视频和 X 帖子。
-4. 点 **Approve and publish to X**：记录你的批准（帖子文字、视频字节、来源回复的指纹），然后用 Post Creator 在你的 Edge 里发帖，再逐条回复支持核实结论的来源。发帖前会再核对视频和文字没变。也可以点 Make the video again 重新生成。
+4. 点 **Approve and publish to X**：记录你的批准（帖子文字、视频字节、来源回复的指纹），然后用 Post Creator 在你的 Edge 里发帖，再逐条回复支持核实结论的来源。发帖前会再核对视频和文字没变。也可以点 Make the video again 重新填表生成。
+5. 看了视频想换设置（比如换模型）：直接在那段视频的即梦页面里改好，点 Regenerate。studio 每 15 秒看一眼你 Edge 里开着的即梦页面，发现新的生成就把稿子退回"制作视频"，页面上显示"正在跟进你在即梦里的重新生成"和进度；生成完下载这一段，其他段原样保留，重新拼好后回到最终审核。即梦那边失败了会提示你，可以再点 Regenerate（继续跟进），或点 **Use the previous video** 回到之前的视频。判断生成状态靠页面元素的属性，不靠文字，所以 Edge 把即梦翻译成中文也没关系。某一段比剧本短很多（比如换模型后时长被重置成 4 秒）时，最终审核会提醒。
 
 需要在 `.env` 里写 `FFMPEG=...ffmpeg.exe`（ffmpeg 不在 PATH 时）。
 

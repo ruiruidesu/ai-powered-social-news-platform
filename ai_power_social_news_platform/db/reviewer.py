@@ -342,6 +342,21 @@ class ReviewerStore:
                   note=note or "make the video again")
             self._decide(s, "render_again", story_id=story_id, note=note, shown={"status": status})
 
+    def keep_previous_video(self, story_id: int, note: str | None = None) -> None:
+        """Back to final review from the video step with the video as it was (a regeneration in Dreamina
+        failed or isn't wanted, or the new form isn't needed after all)."""
+        with self.db.session() as s:
+            status = self._status(s, story_id)
+            if status != "rendering":
+                raise Conflict(f"Only a story in the video step can go back to its previous video (now {status}).")
+            video = s.one("Q87_latest_video", story_id=story_id)
+            if video is None:
+                raise Conflict("There is no previous video to go back to.")
+            s.sql("SELECT set_story_status(%(id)s, 'in_review', %(by)s, %(note)s)", id=story_id, by=self.reviewer,
+                  note=note or "use the previous video")
+            self._decide(s, "keep_previous_video", story_id=story_id, note=note,
+                         shown={"status": status, "video_sha256": video["file_sha256"]})
+
     # ----- Assets --------------------------------------------------------------
     def assets(self, story_id: int) -> list[dict[str, Any]]:
         self.story(story_id)
