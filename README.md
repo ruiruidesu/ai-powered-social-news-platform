@@ -1,6 +1,6 @@
 # Social News Desk
 
-### Run a trustworthy news channel on your own.
+### Be your own newsroom.
 
 **AI-Powered Social News Platform:** turn a trending topic on X into a fact-checked short news video, then post it to X with its sources. AI agents do the work, and a human editor makes every decision.
 
