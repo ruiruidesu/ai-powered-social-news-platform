@@ -143,4 +143,4 @@ PostgreSQL and browser tests are skipped unless a test database and Playwright's
 
 ## License
 
-[MIT](LICENSE). Built as the final project for INFO 5100.
+[MIT](LICENSE)
