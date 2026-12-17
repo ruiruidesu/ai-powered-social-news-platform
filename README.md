@@ -114,7 +114,7 @@ ai_power_social_news_platform/
   post_creator/       publishing to X
 frontend/             Next.js web interface
 tests/                unittest suite
-docs/                 setup and usage guides, UML, schema design
+docs/                 setup and usage guides, schema design, screenshots
 ```
 
 Run-time data (collected assets, videos, the Edge profile, publish log) goes to `state/` and `outputs/`, which Git ignores, as it does `.env`.
@@ -123,7 +123,7 @@ Run-time data (collected assets, videos, the Edge profile, publish log) goes to 
 
 - [Setup guide](docs/setup.md): requirements, installation, every `.env` key, running, testing, troubleshooting.
 - [Usage guide](docs/usage.md): a story step by step, costs and safety rules, stand-alone command-line tools.
-- [UML class diagram](docs/uml/) and [database schema design](docs/design/).
+- [Database schema design](docs/design/).
 
 ## Testing
 
