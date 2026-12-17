@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   api, type Asset, type AssetArea, type CheckedClaim, type Drafts, type EditShot, type StageRun, type Story, type Verdict,
   type Verification,
 } from "@/lib/api";
 import { AssetsCard, mmss } from "./AssetsCard";
 import { STUDIO_STATUSES, StudioCard } from "./StudioCard";
+import { DEMO } from "@/lib/demo";
 import { ago, clock } from "@/lib/format";
 import { usePoll } from "@/lib/usePoll";
 
@@ -31,6 +32,22 @@ export function StagePanel({ story, onChanged }: { story: Story; onChanged: () =
   }, 5_000, [story.id, story.status]);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const section = useRef<HTMLElement>(null);
+  const seen = useRef<string | null>(null);
+
+  // Demo: each step's result appears further down the page, so bring the new step into view.
+  useEffect(() => {
+    if (!DEMO || !data) return;
+    if (seen.current === null) {   // first load: leave the page where the visitor is
+      seen.current = story.status;
+      return;
+    }
+    if (seen.current === story.status) return;
+    const step = section.current?.querySelector("[data-step]");
+    if (!step) return;   // still loading; this runs again with the next poll
+    seen.current = story.status;
+    step.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [data, story.status]);
 
   async function act(kind: string, call: () => Promise<void>) {
     setBusy(kind);
@@ -55,7 +72,7 @@ export function StagePanel({ story, onChanged }: { story: Story; onChanged: () =
   const pickFirst = noPicks ? "Pick the assets for the video below first." : null;
 
   return (
-    <section aria-label="Verification and drafts" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <section ref={section} aria-label="Verification and drafts" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {problem && <div className="banner" role="alert">{problem}</div>}
 
       {story.status === "verifying" && (
@@ -105,14 +122,14 @@ export function StagePanel({ story, onChanged }: { story: Story; onChanged: () =
       )}
 
       {(story.status === "writing" || story.status === "changes_requested") && (
-        <div className="banner info" role="status">
+        <div className="banner info" role="status" data-step>
           <RunLine run={story.status === "writing" ? d.run : null}
                    working="The AI watches the picked videos it has not seen yet, then writes the voiceover, X post and edit script…" />
         </div>
       )}
 
       {story.status === "written" && d.artifacts.voiceover_script && (
-        <div className="card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10,
+        <div className="card" data-step style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10,
                                        borderLeft: "4px solid var(--ink)" }}>
           <div className="stat-label">Script ready: your call</div>
           <p style={{ margin: 0, lineHeight: 1.6 }}>
@@ -177,7 +194,7 @@ function ClaimsCard({ v, story, busy, picked, onContinue }: {
         </span>
       </div>
       {stopped && (
-        <div className={v.passes ? "banner info" : "banner"} role={v.passes ? "status" : "alert"}
+        <div className={v.passes ? "banner info" : "banner"} role={v.passes ? "status" : "alert"} data-step
              style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <span>
             {v.passes

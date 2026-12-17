@@ -124,7 +124,7 @@ Run-time data (collected assets, videos, the Edge profile, publish log) goes to 
 - [Setup guide](docs/setup.md): requirements, installation, every `.env` key, running, testing, troubleshooting.
 - [Usage guide](docs/usage.md): a story step by step, costs and safety rules, stand-alone command-line tools.
 - [Database schema design](docs/design/).
-- [Online demo](docs/setup.md#7-online-demo-read-only): export a read-only snapshot of the desk and host the frontend on Vercel, no backend or keys needed.
+- [Online demo](docs/setup.md#7-online-demo-interactive-replay): an interactive replay of real stories, hosted on Vercel with no backend or keys.
 
 ## Testing
 

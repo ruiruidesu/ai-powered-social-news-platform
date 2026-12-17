@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DEMO } from "./demo";
 
 /** Load data now and again every `ms` while the tab is visible. */
 export function usePoll<T>(load: () => Promise<T>, ms = 15_000, deps: unknown[] = []) {
@@ -20,9 +21,10 @@ export function usePoll<T>(load: () => Promise<T>, ms = 15_000, deps: unknown[] 
 
   useEffect(() => {
     reload();
+    // The demo replays in the browser, so polling is free; poll often so its short waits feel live.
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") reload();
-    }, ms);
+    }, DEMO ? Math.min(ms, 1_000) : ms);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ms, reload, ...deps]);

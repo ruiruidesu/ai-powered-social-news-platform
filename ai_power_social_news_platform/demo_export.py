@@ -8,6 +8,10 @@ JSON are rewritten to them. Nothing is sent anywhere; the result is plain files 
 
     python -m ai_power_social_news_platform.demo_export --env-file .env
 
+It also writes ``demo/data/replay.json``: the stories that got as far as a written script, each with the
+trend it was opened from as the Today page showed it then, so the demo can replay them step by step.
+Media already in ``demo/media/`` is reused, so a second export only re-encodes what is new.
+
 Refuses to write a snapshot that contains a local Windows path or anything shaped like a key.
 """
 
@@ -50,9 +54,9 @@ def _ffmpeg(ffmpeg: str, src: Path, dst: Path, video: bool, rendered: bool = Fal
 
 
 class Exporter:
-    def __init__(self, client: Any, out: Path, ffmpeg: str):
-        self.client, self.out, self.ffmpeg = client, out, ffmpeg
-        self.media: dict[str, str] = {}
+    def __init__(self, client: Any, out: Path, ffmpeg: str, db: Any = None):
+        self.client, self.out, self.ffmpeg, self.db = client, out, ffmpeg, db
+        self.media: dict[str, str | None] = {}
 
     def get(self, route: str) -> Any:
         res = self.client.get(f"/api/{route}")
@@ -98,11 +102,12 @@ class Exporter:
         name = link.removeprefix("/api/").replace("/", "-") + (".mp4" if video else ".webp")
         dst = self.out / "media" / name
         dst.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "source"
-            src.write_bytes(res.content)
-            _ffmpeg(self.ffmpeg, src, dst, video, rendered=link.startswith("/api/stories/"))
-        print(f"  {link}: {len(res.content) // 1024} KB -> {dst.stat().st_size // 1024} KB")
+        if not dst.is_file():   # files never change once stored (assets are kept by their sha256)
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "source"
+                src.write_bytes(res.content)
+                _ffmpeg(self.ffmpeg, src, dst, video, rendered=link.startswith("/api/stories/"))
+            print(f"  {link}: {len(res.content) // 1024} KB -> {dst.stat().st_size // 1024} KB")
         self.media[link] = f"{PUBLIC_PREFIX}/media/{name}"
         return self.media[link]
 
@@ -117,14 +122,45 @@ class Exporter:
                 data = self.get(f"stories/{sid}{suffix}")
                 if data is not None:
                     self.save(f"stories/{sid}{suffix}", data)
+        self.save("replay", {"stories": self.replay_stories(story_ids)})
         meta = {"exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "stories": story_ids}
         self.save("meta", meta)
+        used = {Path(url).name for url in self.media.values() if url}
+        for old in (self.out / "media").glob("*") if (self.out / "media").is_dir() else []:
+            if old.name not in used:
+                old.unlink()   # left from an earlier snapshot
+
+    def replay_stories(self, story_ids: list[int]) -> list[dict[str, Any]]:
+        """Stories that reached a written script, with the trend each was opened from (None without a db)."""
+        ready = []
+        for sid in story_ids:
+            drafts = self.get(f"stories/{sid}/drafts") or {}
+            if (drafts.get("artifacts") or {}).get("voiceover_script"):
+                studio = self.get(f"stories/{sid}/studio") or {}
+                ready.append({"id": sid, "title": (self.get(f"stories/{sid}") or {}).get("title"),
+                              "video": bool(studio.get("video")), "trend": None})
+        if self.db is None or not ready:
+            return ready
+        with self.db.session() as s:
+            triggers = {t["story_id"]: t for t in s.all("Q98_demo_story_triggers", story_ids=[r["id"] for r in ready])}
+            for r in ready:
+                t = triggers.get(r["id"])
+                if t is None:
+                    continue
+                history = s.all("Q99_demo_trend_history", key=t["trend_key"], until=t["decided_at"])
+                r["trend"] = {"id": t["id"], "trend_name": t["trend_name"], "score": t["score"], "signals": t["signals"],
+                              "triggered_at": t["triggered_at"], "story_id": None,
+                              "history": [{"at": h["observed_at"], "tweet_count": h["tweet_count"], "rank": h["rank"]}
+                                          for h in history]}
+        # Timestamps as ISO text, like the API sends them.
+        return json.loads(json.dumps(ready, default=lambda o: o.isoformat() if hasattr(o, "isoformat") else str(o)))
 
 
 def main(argv: list[str] | None = None) -> int:
     from fastapi.testclient import TestClient
 
     from .api.app import create_app
+    from .db import Database
 
     parser = argparse.ArgumentParser(description="Export a read-only snapshot for the online demo.")
     parser.add_argument("--env-file", type=Path, default=ROOT / ".env")
@@ -135,14 +171,18 @@ def main(argv: list[str] | None = None) -> int:
     if not ffmpeg:
         parser.error("ffmpeg not found: pass --ffmpeg or set FFMPEG in .env")
     if args.out.exists():
-        # A fresh snapshot each time, so nothing stale is left behind; but only ever replace an old snapshot.
+        # Fresh data each time, so nothing stale is left behind; but only ever replace an old snapshot.
         if any(args.out.iterdir()) and not (args.out / "data" / "meta.json").is_file():
             parser.error(f"{args.out} is not empty and is not an earlier snapshot; pick another --out")
-        shutil.rmtree(args.out)
+        shutil.rmtree(args.out / "data", ignore_errors=True)
     app = create_app(database_url=setting("DATABASE_URL_API", args.env_file),
                      reviewer=setting("REVIEWER_NAME", args.env_file))
-    with TestClient(app) as client:
-        Exporter(client, args.out, ffmpeg).run()
+    db = Database(setting("DATABASE_URL_API", args.env_file))
+    try:
+        with TestClient(app) as client:
+            Exporter(client, args.out, ffmpeg, db).run()
+    finally:
+        db.close()
     size = sum(p.stat().st_size for p in args.out.rglob("*") if p.is_file())
     print(f"Snapshot written to {args.out} ({size / 1_048_576:.1f} MB)")
     return 0

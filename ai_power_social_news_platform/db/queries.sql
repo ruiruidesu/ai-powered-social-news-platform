@@ -723,3 +723,17 @@ SELECT id, progress FROM stage_runs
 -- name: Q97_rendering_visits
 -- Every visit to the video step, newest first (a kept part file is named after its visit).
 SELECT id FROM story_events WHERE story_id = %(story_id)s AND to_status = 'rendering' ORDER BY id DESC;
+
+-- name: Q98_demo_story_triggers
+-- Demo export: the trend each story was first opened from, as the Today page showed it at the time.
+SELECT DISTINCT ON (d.story_id) d.story_id, t.id, t.trend_key, t.trend_name, t.score, t.signals, t.triggered_at, d.decided_at
+  FROM editorial_decisions d JOIN trend_triggers t ON t.id = d.trigger_id
+ WHERE d.kind = 'open_story' AND d.story_id = ANY(%(story_ids)s)
+ ORDER BY d.story_id, d.id;
+
+-- name: Q99_demo_trend_history
+-- Demo export: one trend's tweet counts in the 6 hours before it was opened (the sparkline then).
+SELECT s.observed_at, r.tweet_count, r.rank
+  FROM trend_rows r JOIN trend_snapshots s ON s.id = r.snapshot_id
+ WHERE r.trend_key = %(key)s AND s.observed_at BETWEEN %(until)s - interval '6 hours' AND %(until)s
+ ORDER BY s.observed_at;

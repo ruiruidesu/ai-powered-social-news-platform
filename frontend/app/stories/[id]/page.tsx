@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, type Post, type Protagonists, type Selection, type Story } from "@/lib/api";
 import { STATUS_LABELS, ago, clock, compact, label, statusTone } from "@/lib/format";
+import { DEMO } from "@/lib/demo";
 import { usePoll } from "@/lib/usePoll";
 import { STAGE_STATUSES, StagePanel } from "./StagePanel";
 
@@ -131,7 +132,7 @@ export default function PickPostsPage() {
             </div>
             {posts.length === 0 && <div className="card empty">X returned no posts for this search.</div>}
             {visible.map((p) => (
-              <PostCard key={p.x_post_id} post={p} editable={editable} busy={busy === p.x_post_id} onChoose={choose} />
+              <PostCard key={p.x_post_id} post={p} editable={editable && !DEMO} busy={busy === p.x_post_id} onChoose={choose} />
             ))}
             {!showAll && posts.length > FIRST_PAGE && (
               <button type="button" className="card" onClick={() => setShowAll(true)}
@@ -142,7 +143,7 @@ export default function PickPostsPage() {
           </section>
 
           <aside aria-label="Picked posts" className="card aside">
-            {who && <WhoPanel who={who} editable={editable} busy={busy} onSearch={searchWho} />}
+            {who && <WhoPanel who={who} editable={editable && !DEMO} busy={busy} onSearch={searchWho} />}
             <div>
               <div className="stat-label">Picked</div>
               <div className="stat-value" style={{ marginTop: 0 }}>
@@ -163,6 +164,12 @@ export default function PickPostsPage() {
               {skipped} skipped · {undecided} undecided
               {posts.length > 0 && <><br />You picked {topFivePicked} of the system’s top {Math.min(5, posts.length)}</>}
             </div>
+            {editable && DEMO && (
+              <div className="banner info" role="status">
+                Demo: the picks are locked to the {picked.length} posts the editor really chose. Click
+                “Send to verification →” to go on.
+              </div>
+            )}
             {editable && (
               <>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

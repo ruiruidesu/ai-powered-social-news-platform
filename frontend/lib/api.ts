@@ -1,6 +1,7 @@
 // Types mirror the JSON the FastAPI server returns (see ai_power_social_news_platform/api/app.py).
 
-import { DEMO, DEMO_READ_ONLY, demoPath } from "./demo";
+import { DEMO } from "./demo";
+import { DEMO_LOCKED, demoAction, demoGet } from "./demoReplay";
 
 // Mirrors the story_status enum in the database.
 export type StoryStatus =
@@ -311,10 +312,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  if (DEMO) {
-    if (init?.method && init.method !== "GET") throw new ApiError(0, DEMO_READ_ONLY);
-    path = demoPath(path);
-  }
+  if (DEMO) return ((init?.method ?? "GET") === "GET" ? demoGet(path) : demoAction(path)) as Promise<T>;
   let res: Response;
   try {
     res = await fetch(path, {
@@ -339,7 +337,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** A file goes up as the raw request body; the API stores it with the story's assets. */
 async function upload(path: string, file: File): Promise<{ id: number | null; duplicate: boolean }> {
-  if (DEMO) throw new ApiError(0, DEMO_READ_ONLY);
+  if (DEMO) throw new ApiError(0, DEMO_LOCKED);
   let res: Response;
   try {
     res = await fetch(path, { method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } });

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api, type MadePart, type StageRun, type Story, type Studio } from "@/lib/api";
+import { DEMO } from "@/lib/demo";
 import { ago, clock } from "@/lib/format";
 import { usePoll } from "@/lib/usePoll";
 
@@ -35,7 +36,7 @@ export function StudioCard({ story, postText, onChanged }: { story: Story; postT
   const status = story.status;
 
   return (
-    <div className="card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
+    <div className="card" data-step style={{ padding: 20, display: "flex", flexDirection: "column", gap: 12 }}>
       {problem && <div className="banner" role="alert">{problem}</div>}
 
       {status === "rendering" && (
@@ -195,7 +196,10 @@ function RenderState({ run, busy, onOpen }: { run: StageRun | null; busy: string
           <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={onOpen}>
             {busy === "open" ? "Opening…" : "Open Dreamina in my Edge →"}
           </button>
-          <span className="hint">Check the form there and click Generate. This page follows the progress and shows the video when it is done.</span>
+          <span className="hint">
+            {DEMO ? "In the demo this button stands in for checking the form in Dreamina and clicking Generate there."
+              : "Check the form there and click Generate. This page follows the progress and shows the video when it is done."}
+          </span>
         </div>
         {partsNote}
         {p.prompt && (

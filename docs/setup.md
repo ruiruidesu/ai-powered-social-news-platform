@@ -247,11 +247,16 @@ npm run typecheck
 | Video step fails with ffmpeg not found | Install ffmpeg and set `FFMPEG` in `.env`, or add it to `PATH`. |
 | `Invalid or duplicate configuration key on line N` | `.env` contains a key the reader does not accept, or a duplicate. Compare with `.env.example`. |
 
-## 7. Online demo (read-only)
+## 7. Online demo (interactive replay)
 
-The frontend has a demo mode for sharing the project without the backend: every page reads a snapshot of
-the desk from `frontend/public/demo/`, and every button that would change something shows a "read-only demo"
-message instead. No API, database, keys or money are involved, so it can be hosted for free.
+The frontend has a demo mode for sharing the project without the backend. It replays real stories from a
+snapshot in `frontend/public/demo/`, in the visitor's browser: Today lists the trends those stories were opened
+from; **Open & collect** opens one, and the step buttons the editor clicked in the real run (Send to
+verification, Write with the picked assets, Confirm script, Open Dreamina, Approve and publish) move it on, each
+showing the real result of that step. Waits take seconds instead of minutes. Every choice (posts, assets) is
+locked to what the editor actually picked; other buttons explain that they are locked. A story whose video was
+never made stops at the script. Progress is kept in the browser until **Restart the demo**. No API, database,
+keys or money are involved, so it can be hosted for free. The replay lives in `frontend/lib/demoReplay.ts`.
 
 **1. Export a snapshot** (needs PostgreSQL running and ffmpeg; the API does not need to be running):
 
@@ -259,10 +264,11 @@ message instead. No API, database, keys or money are involved, so it can be host
 .\.venv\Scripts\python.exe -m ai_power_social_news_platform.demo_export
 ```
 
-This writes the data behind every page (trends, every story with its posts, claims, assets, drafts and videos,
-the pipeline board and the published posts) as JSON, and smaller copies of the asset images (WebP) and videos
-(H.264, at most 720 px) under `frontend/public/demo/`. It replaces the previous snapshot. It refuses to write
-anything that looks like a local file path or a key. Commit the folder to publish the new snapshot.
+This writes the data behind every page (every story with its posts, claims, assets, drafts and videos, the
+published posts) as JSON, plus `replay.json`: the stories that reached a written script, each with the trend it
+was opened from as Today showed it then. Asset images become WebP and videos H.264 (at most 720 px), under
+`frontend/public/demo/`; media from an earlier export is reused. It refuses to write anything that looks like a
+local file path or a key. Commit the folder to publish the new snapshot.
 
 **2. Try it locally:**
 
