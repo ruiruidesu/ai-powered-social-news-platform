@@ -1,5 +1,7 @@
 # Social News Desk
 
+### Run a trustworthy news channel on your own.
+
 **AI-Powered Social News Platform:** turn a trending topic on X into a fact-checked short news video, then post it to X with its sources. AI agents do the work, and a human editor makes every decision.
 
 **[▶ Try the live demo](https://ai-powered-social-news-platform.vercel.app)**: replay real stories in your browser, from an X trend through fact-checking, assets and the AI video to the published post. Nothing to install.
