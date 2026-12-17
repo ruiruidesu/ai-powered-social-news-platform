@@ -2,7 +2,9 @@
 
 **AI-Powered Social News Platform:** turn a trending topic on X into a fact-checked short news video, then post it to X with its sources. AI agents do the work, and a human editor makes every decision.
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Python 3.14](https://img.shields.io/badge/python-3.14-3776AB) ![Next.js 16](https://img.shields.io/badge/next.js-16-black) ![PostgreSQL 16](https://img.shields.io/badge/postgresql-16-336791) ![Platform: Windows](https://img.shields.io/badge/platform-windows-0078D6)
+**[▶ Try the live demo](https://ai-powered-social-news-platform.vercel.app)**: replay real stories in your browser, from an X trend through fact-checking, assets and the AI video to the published post. Nothing to install.
+
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Python 3.14](https://img.shields.io/badge/python-3.14-3776AB) ![Next.js 16](https://img.shields.io/badge/next.js-16-black) ![PostgreSQL 16](https://img.shields.io/badge/postgresql-16-336791) ![Platform: Windows](https://img.shields.io/badge/platform-windows-0078D6) [![Live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ai-powered-social-news-platform.vercel.app)
 
 ![The Today page: spiking X topics with trend lines](docs/images/today.png)
 
