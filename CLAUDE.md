@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-**AI Power Social News Platform**: turns X (Twitter) trends into reviewed, human-approved news posts. A course demo, built Windows-first (PowerShell, Python 3.14 in `.venv/`, Edge for browser automation). `README.md` (Chinese) is the detailed user guide; the package is `ai_power_social_news_platform` (older name `ai_powered_...` is gone; "Storytelling Agent" in old docs = Text Summarizer).
+**AI Power Social News Platform**: turns X (Twitter) trends into reviewed, human-approved news posts. A course demo, built Windows-first (PowerShell, Python 3.14 in `.venv/`, Edge for browser automation). `README.md` (English) is the setup and user guide; the package is `ai_power_social_news_platform` (older name `ai_powered_...` is gone; "Storytelling Agent" in old docs = Text Summarizer).
 
 ## Commands
 

@@ -1,22 +1,32 @@
-# Storytelling Agent (30–60s)
+# Text Summarizer
 
-这是 AI Power Social News Platform 的 30–60 秒新闻口播生成模块。目标：把新闻事实与真实网络反应写成自然、吸引人的美式英语短视频口播。
+The Text Summarizer turns verified news material into the drafts for one short news video: a 30–60 second voiceover in American English, an X post, and a shot-by-shot edit script. It is called by the writer worker of Social News Desk, and it can also run on its own through `main.py` (see the main README, section 12).
 
-## 运行时加载
+## Prompts loaded at run time
 
-1. `system_prompt.md` — 固定的生成任务、流程与输出格式。
-2. `style_profile.md` — 稳定复用的叙事风格规范。
-3. 每次新的新闻材料 — 主题、事实、来源链接，以及可选的评论与真实素材。
+All prompts are loaded in full from `prompts/`:
 
-## Baby Step 交付
+1. `system_prompt.md`: the task, the steps and the output format.
+2. `style_profile.md`: the narration style, reused for every story.
+3. `x_post_and_edit_script.md`: rules for the X post and the edit script.
 
-- 一条 **30–60 秒** 配音的英文稿（约 90–180 个英语单词），长度由 AI 按新闻需要决定：一个事实讲得清就 30 秒左右，需要背景和多个进展时最长 60 秒。
-- 一句 Story Angle。
-- 事实与来源对应表。
-- 与口播相匹配的简明画面建议。
+The news material for each run (topic, facts, source links, picked posts and, in the desk, the picked assets) is added after the prompts.
 
-## 使用方法
+## Output of one call
 
-将 `system_prompt.md` 放入 System 指令，将 `style_profile.md` 作为上下文，再提交一条新的新闻输入。用人工审核确定是否采纳脚本，随后进入配音和视频制作。
+One Gemini call returns JSON validated against the Pydantic models in `schemas.py`:
 
-本阶段只实现 **生成 → 人工确认**。无需引入 Evaluator、自动打分或多轮修订 Agent。
+- **Story angle**: one sentence.
+- **Voiceover script**: 30–60 seconds (about 90–180 words); the model chooses the length the story needs.
+- **Claim and source map**: each claim in the voiceover, linked to the facts, post IDs or URLs it rests on.
+- **Visual plan**: 4–6 short suggestions for what to show, each tied to a line of the voiceover.
+- **X post**: at most 280 characters, no URLs, with the post and fact IDs it is based on.
+- **Edit script**: 4–12 shots whose voiceover spans cover the whole voiceover in order, each with its visual, on-screen text and transition. In the desk, each shot uses one picked asset (`A<id>`) and, for a video, the start and end seconds to show.
+
+Shot times are estimated in Python (3 words per second), not by the model. Markdown for review is rendered from the JSON in code.
+
+## Rules
+
+- Raw post text is never translated or rewritten.
+- Output that fails validation is an error, never a partial success.
+- The result is a draft: a person confirms it on the web page before any video is made.
