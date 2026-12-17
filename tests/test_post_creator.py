@@ -375,5 +375,17 @@ class ConnectModeTests(unittest.TestCase):
         self.assertIn("open_x_browser.bat", err.getvalue())
 
 
+class PostCreatorApprovalTests(unittest.TestCase):
+    def test_unapproved_draft_is_refused(self):
+        draft = PublicationDraft("Synthetic text", ShortVideo("mock-only.mp4"), ())
+        with self.assertRaises(PermissionError):
+            PostCreator().run(draft, HumanApproval(False, draft, "simulated-test-reviewer"))
+
+    def test_without_a_publisher_nothing_is_faked(self):
+        draft = PublicationDraft("Synthetic text", ShortVideo("mock-only.mp4"), ())
+        with self.assertRaisesRegex(RuntimeError, "Post Creator: no publisher"):
+            PostCreator().run(draft, HumanApproval(True, draft, "simulated-test-reviewer"))
+
+
 if __name__ == "__main__":
     unittest.main()

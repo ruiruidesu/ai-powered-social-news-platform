@@ -1,5 +1,1 @@
-"""Agent 02 — Evidence Provider."""
-
-from .agent import EvidenceProvider
-
-__all__ = ["EvidenceProvider"]
+"""Agent 02 - Evidence Provider: claim verification with Gemini and Google Search (gemini_verifier.py)."""
