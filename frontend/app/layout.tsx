@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import DemoBanner from "@/components/DemoBanner";
 import Nav from "@/components/Nav";
+import { DEMO } from "@/lib/demo";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -20,7 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body suppressHydrationWarning>
         <div className="shell">
           <Nav />
-          <main className="main">{children}</main>
+          <main className="main">{DEMO && <DemoBanner />}{children}</main>
         </div>
       </body>
     </html>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { api, type Summary } from "@/lib/api";
+import { DEMO } from "@/lib/demo";
 import { clock } from "@/lib/format";
 import { usePoll } from "@/lib/usePoll";
 
@@ -47,7 +48,7 @@ export default function Nav() {
           <><span className="dot off" />API offline</>
         ) : data ? (
           <>
-            <span className="dot" />Signed in as {data.reviewer}
+            <span className="dot" />{DEMO ? "Read-only demo" : `Signed in as ${data.reviewer}`}
             <br />Trends pulled {clock(s?.last_success)}
           </>
         ) : (

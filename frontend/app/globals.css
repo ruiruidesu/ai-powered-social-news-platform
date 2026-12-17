@@ -56,6 +56,11 @@ code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; b
 
 .main { flex: 999 1 560px; min-width: 0; padding: 40px 48px 64px; }
 .page { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+.demo-banner { max-width: 1120px; margin: 0 auto 28px; padding: 12px 16px; border: 1px solid #c7dcf2;
+  border-radius: 10px; background: var(--info-bg); color: var(--info); font-size: 13px; line-height: 1.55;
+  display: flex; flex-direction: column; gap: 6px; }
+.demo-tour { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.demo-tour-label { font-weight: 600; }
 @media (max-width: 760px) {
   .nav { max-width: none; flex-basis: 100%; padding: 16px; border-right: 0; border-bottom: 1px solid var(--line); }
   .nav-inner { position: static; height: auto; flex-direction: row; flex-wrap: wrap; }

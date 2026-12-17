@@ -246,3 +246,32 @@ npm run typecheck
 | "Open in my Edge", Dreamina or publishing cannot connect | The Edge window from `open_x_browser.bat` is not open. Close all Edge windows that use that profile and run the `.bat` again. |
 | Video step fails with ffmpeg not found | Install ffmpeg and set `FFMPEG` in `.env`, or add it to `PATH`. |
 | `Invalid or duplicate configuration key on line N` | `.env` contains a key the reader does not accept, or a duplicate. Compare with `.env.example`. |
+
+## 7. Online demo (read-only)
+
+The frontend has a demo mode for sharing the project without the backend: every page reads a snapshot of
+the desk from `frontend/public/demo/`, and every button that would change something shows a "read-only demo"
+message instead. No API, database, keys or money are involved, so it can be hosted for free.
+
+**1. Export a snapshot** (needs PostgreSQL running and ffmpeg; the API does not need to be running):
+
+```powershell
+.\.venv\Scripts\python.exe -m ai_power_social_news_platform.demo_export
+```
+
+This writes the data behind every page (trends, every story with its posts, claims, assets, drafts and videos,
+the pipeline board and the published posts) as JSON, and smaller copies of the asset images (WebP) and videos
+(H.264, at most 720 px) under `frontend/public/demo/`. It replaces the previous snapshot. It refuses to write
+anything that looks like a local file path or a key. Commit the folder to publish the new snapshot.
+
+**2. Try it locally:**
+
+```powershell
+cd frontend
+$env:DEMO_MODE = "1"; npm run build; npm run start
+```
+
+**3. Deploy to Vercel:** on vercel.com, choose *Add New → Project*, import this GitHub repository, set
+**Root Directory** to `frontend`, and click *Deploy*. Demo mode turns on by itself on Vercel (it checks
+the `VERCEL` variable that Vercel sets while building), so there are no environment variables to add. Each
+push to `main` redeploys.

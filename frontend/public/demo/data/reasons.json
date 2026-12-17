@@ -1,0 +1,1 @@
+{"select":["on_scene","local_outlet","official_source","eyewitness","other"],"skip":["venting","duplicate","nothing_new","suspicious_media","off_topic","other"],"ignore":["not_news","entertainment","unclear","duplicate","other"]}
