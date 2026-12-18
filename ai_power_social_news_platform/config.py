@@ -8,13 +8,13 @@ from pathlib import Path
 # One shared local file may hold keys for several modules; each reads only its own.
 ALLOWED_KEYS = frozenset({
     "GEMINI_API_KEY", "GEMINI_MODEL", "X_BEARER_TOKEN",
-    # No longer read (the Text Summarizer uses Gemini); still accepted so an older .env keeps parsing.
-    "OPENAI_API_KEY", "OPENAI_MODEL",
     # Written by python -m ai_power_social_news_platform.db.setup: one login per service.
     "DATABASE_URL_API", "DATABASE_URL_ORCHESTRATOR", "DATABASE_URL_COLLECTOR", "DATABASE_URL_WRITER",
     "REVIEWER_NAME",
     "TRENDS_INTERVAL_MINUTES", "TRENDS_WOEID", "DAILY_BUDGET_USD",
     "FFMPEG",   # path to ffmpeg.exe when it is not on PATH (the video step fits files for Dreamina)
+    # Editor login for the API (python -m ai_power_social_news_platform.api.auth set-password)
+    "NEWSDESK_PASSWORD_HASH", "NEWSDESK_SESSION_SECRET",
 })
 
 
@@ -52,7 +52,7 @@ class Settings:
 
     @classmethod
     def from_env(cls, env_file: str | Path | None = None) -> "Settings":
-        values = read_env_file(env_file)
+        values = read_env_file(env_file) if env_file and Path(env_file).exists() else {}
         return cls(
             api_key=os.environ.get("GEMINI_API_KEY", values.get("GEMINI_API_KEY", "")),
             model=os.environ.get("GEMINI_MODEL", values.get("GEMINI_MODEL", "")),
@@ -71,7 +71,7 @@ class XSettings:
 
     @classmethod
     def from_env(cls, env_file: str | Path | None = None) -> "XSettings":
-        values = read_env_file(env_file)
+        values = read_env_file(env_file) if env_file and Path(env_file).exists() else {}
         return cls(bearer_token=os.environ.get("X_BEARER_TOKEN", values.get("X_BEARER_TOKEN", "")))
 
 

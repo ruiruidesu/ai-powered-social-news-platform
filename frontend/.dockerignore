@@ -1,0 +1,7 @@
+node_modules
+.next
+*.tsbuildinfo
+next-env.d.ts
+.env*
+# The read-only demo snapshot is for the Vercel demo, not the live desk.
+public/demo
