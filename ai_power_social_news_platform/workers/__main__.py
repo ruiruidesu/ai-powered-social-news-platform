@@ -21,6 +21,7 @@ the writer means restarting the writer never interrupts a video waiting on a Gen
 
 import argparse
 import logging
+import os
 import subprocess
 import threading
 import time
@@ -34,6 +35,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def code_version() -> str | None:
+    if os.environ.get("NEWSDESK_GIT_SHA"):   # set in the Docker image, which has no .git
+        return os.environ["NEWSDESK_GIT_SHA"][:12]
     try:
         return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
                               text=True, timeout=5).stdout.strip() or None

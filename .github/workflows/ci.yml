@@ -1,0 +1,140 @@
+name: CI
+
+# Every push and pull request: Python tests (with PostgreSQL), the frontend build, and the Docker stack
+# started end to end. On main the two images are also published to GitHub Container Registry
+# (ghcr.io/<owner>/newsdesk-backend and newsdesk-web), where the server pulls them from.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-admin-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      PGPASSWORD: ci-admin-password
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Create the test database
+        run: |
+          mkdir -p state
+          python -m ai_power_social_news_platform.db.setup --admin-password-env PGPASSWORD \
+            --database newsdesk_test --env-file state/test.env --reviewer CI
+      - name: Run all tests
+        env:
+          NEWSDESK_TEST_ENV: state/test.env
+          NEWSDESK_TEST_ADMIN_URL: postgresql://postgres:ci-admin-password@localhost:5432/newsdesk_test
+        run: python -m unittest discover -s tests
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build
+
+  docker:
+    needs: [python, frontend]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GITHUB_OWNER: ${{ github.repository_owner }}
+      IMAGE_TAG: ci
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the images
+        run: |
+          docker compose build --build-arg GIT_SHA=${GITHUB_SHA}
+          docker image ls | grep newsdesk
+
+      - name: Write a throwaway .env for the smoke test
+        run: |
+          rnd() { openssl rand -hex 24; }
+          hash=$(docker run --rm ghcr.io/${GITHUB_OWNER}/newsdesk-backend:ci python -c \
+            "from ai_power_social_news_platform.api.auth import hash_password; print(hash_password('ci smoke password'))")
+          cat > .env <<ENV
+          DOMAIN=localhost
+          POSTGRES_PASSWORD=$(rnd)
+          DB_PASSWORD_API=$(rnd)
+          DB_PASSWORD_ORCHESTRATOR=$(rnd)
+          DB_PASSWORD_COLLECTOR=$(rnd)
+          DB_PASSWORD_WRITER=$(rnd)
+          NEWSDESK_PASSWORD_HASH=${hash}
+          NEWSDESK_SESSION_SECRET=$(rnd)$(rnd)
+          GEMINI_API_KEY=not-a-real-key
+          GEMINI_MODEL=gemini-3.8-flash
+          X_BEARER_TOKEN=not-a-real-token
+          ENV
+
+      - name: Start the stack (no collector, so nothing calls X)
+        run: |
+          docker compose up -d --no-build
+          for i in $(seq 60); do
+            curl -skf -o /dev/null https://localhost/api/ping && curl -skf -o /dev/null https://localhost/login && exit 0
+            sleep 3
+          done
+          echo "The stack did not come up in 3 minutes"; exit 1
+
+      - name: Smoke test through Caddy (HTTPS on localhost)
+        run: |
+          set -eux
+          base=https://localhost
+          code() { curl -sk -o /dev/null -w '%{http_code}' "$@"; }
+          test "$(code $base/api/ping)" = 200
+          test "$(code $base/api/health)" = 401
+          test "$(code $base/login)" = 200
+          test "$(code -X POST -H 'Content-Type: application/json' -d '{"password":"wrong one"}' $base/api/auth/login)" = 401
+          curl -sk -c jar -X POST -H 'Content-Type: application/json' -d '{"password":"ci smoke password"}' \
+            -o /dev/null -w '%{http_code}\n' $base/api/auth/login | grep -q 204
+          curl -sk -b jar $base/api/health | grep -q '"ok":true'
+          curl -sk -b jar $base/api/summary | grep -q spikes
+          docker compose ps
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+
+      - name: Publish the images (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for name in newsdesk-backend newsdesk-web; do
+            src=ghcr.io/${GITHUB_OWNER}/${name}:ci
+            for tag in latest ${GITHUB_SHA::7}; do
+              docker tag $src ghcr.io/${GITHUB_OWNER}/${name}:${tag}
+              docker push ghcr.io/${GITHUB_OWNER}/${name}:${tag}
+            done
+          done

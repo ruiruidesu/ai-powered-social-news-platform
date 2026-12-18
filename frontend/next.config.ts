@@ -10,6 +10,8 @@ const API_URL = process.env.NEWSDESK_API_URL ?? "http://127.0.0.1:8000";
 const DEMO = process.env.DEMO_MODE === "1" || process.env.VERCEL === "1";
 
 const config: NextConfig = {
+  // The Docker image (frontend/Dockerfile) sets NEXT_OUTPUT=standalone: a self-contained server.js.
+  output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   env: { DEMO_MODE: DEMO ? "1" : "" },
   async rewrites() {
     return DEMO ? [] : [{ source: "/api/:path*", destination: `${API_URL}/api/:path*` }];

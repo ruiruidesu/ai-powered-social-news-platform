@@ -1,0 +1,6 @@
+# Only what the backend image needs goes to the Docker build.
+*
+!requirements.txt
+!alembic.ini
+!ai_power_social_news_platform/
+**/__pycache__

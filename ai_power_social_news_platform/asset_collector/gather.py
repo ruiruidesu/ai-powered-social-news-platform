@@ -17,6 +17,7 @@ import hashlib
 import logging
 import mimetypes
 import re
+import sys
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -139,7 +140,9 @@ class EdgeRenderer:
 
         self._pw = sync_playwright().start()
         try:
-            self._browser = self._pw.chromium.launch(channel="msedge", headless=True)
+            # Windows: the installed Edge. Elsewhere (Linux containers): Playwright's own Chromium.
+            channel = "msedge" if sys.platform == "win32" else None
+            self._browser = self._pw.chromium.launch(channel=channel, headless=True)
         except Exception:
             self._pw.stop()
             raise

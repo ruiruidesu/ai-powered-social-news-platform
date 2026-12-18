@@ -6,7 +6,7 @@
 
 **[▶ Try the live demo](https://ai-powered-social-news-platform.vercel.app)**: replay real stories in your browser, from an X trend through fact-checking, assets and the AI video to the published post. Nothing to install.
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Python 3.14](https://img.shields.io/badge/python-3.14-3776AB) ![Next.js 16](https://img.shields.io/badge/next.js-16-black) ![PostgreSQL 16](https://img.shields.io/badge/postgresql-16-336791) ![Platform: Windows](https://img.shields.io/badge/platform-windows-0078D6) [![Live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ai-powered-social-news-platform.vercel.app)
+[![CI](https://github.com/ruiruidesu/ai-powered-social-news-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/ruiruidesu/ai-powered-social-news-platform/actions/workflows/ci.yml) ![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Python 3.14](https://img.shields.io/badge/python-3.14-3776AB) ![Next.js 16](https://img.shields.io/badge/next.js-16-black) ![PostgreSQL 16](https://img.shields.io/badge/postgresql-16-336791) ![Platform: Windows](https://img.shields.io/badge/platform-windows-0078D6) ![Docker](https://img.shields.io/badge/docker-compose-2496ED) [![Live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ai-powered-social-news-platform.vercel.app)
 
 ![The Today page: spiking X topics with trend lines](docs/images/today.png)
 
@@ -42,6 +42,18 @@ Copy-Item .env.example .env      # then add GEMINI_API_KEY, GEMINI_MODEL and X_B
 ```
 
 Open http://localhost:3000. `start_all.bat` starts everything except the collector, so it does not spend X API money until you run `.\start_all.bat collector`.
+
+## Deploy to a server (Docker + AWS)
+
+The cloud part of the desk (database, API, editor UI, orchestrator, writer and collector) also runs as a `docker compose` stack on one Linux server, behind HTTPS (Caddy) and an editor login. GitHub Actions tests every push, starts the whole stack end to end, and publishes the images to GitHub Container Registry, so the server only pulls them:
+
+```bash
+cp deploy/.env.example .env     # domain, database passwords, login, keys
+docker compose pull
+docker compose up -d            # add --profile collector to pull X Trends and posts
+```
+
+The [AWS deployment guide](docs/deploy-aws.md) walks through it from a new AWS account to `https://desk.yourdomain.com`: EC2, Elastic IP, DNS, Docker, settings, backups and costs. The studio (Dreamina and publishing in your own Edge) still runs on your computer.
 
 ## How it works
 
@@ -95,13 +107,14 @@ flowchart LR
 | Layer | Technology |
 |---|---|
 | Frontend | Next.js 16, React 19, TypeScript |
-| API | FastAPI, Uvicorn |
+| API | FastAPI, Uvicorn; single-editor login (scrypt + signed session cookie) |
 | Agents and workers | Python 3.14, Pydantic 2 (no agent framework) |
 | Database | PostgreSQL 16, psycopg 3, Alembic |
 | AI | Google Gemini (`google-genai`), with Google Search grounding |
 | Browser automation | Playwright driving Microsoft Edge |
 | Video | Dreamina, ffmpeg |
 | Data source | X API v2 (read only) |
+| Deployment | Docker, docker compose, Caddy (HTTPS), GitHub Actions, GitHub Container Registry, AWS EC2 |
 
 ## Project structure
 
@@ -118,7 +131,11 @@ ai_power_social_news_platform/
   post_creator/       publishing to X
 frontend/             Next.js web interface
 tests/                unittest suite
-docs/                 setup and usage guides, schema design, screenshots
+docs/                 setup, usage and deployment guides, schema design, screenshots
+deploy/               Caddyfile and the server .env template
+Dockerfile            backend image (frontend/Dockerfile: editor UI image)
+docker-compose.yml    the cloud stack
+.github/workflows/    CI: tests, image build, end-to-end stack check, image publishing
 ```
 
 Run-time data (collected assets, videos, the Edge profile, publish log) goes to `state/` and `outputs/`, which Git ignores, as it does `.env`.
@@ -127,6 +144,7 @@ Run-time data (collected assets, videos, the Edge profile, publish log) goes to 
 
 - [Setup guide](docs/setup.md): requirements, installation, every `.env` key, running, testing, troubleshooting.
 - [Usage guide](docs/usage.md): a story step by step, costs and safety rules, stand-alone command-line tools.
+- [AWS deployment guide](docs/deploy-aws.md): Docker on an EC2 server with your own domain, HTTPS and the editor login.
 - [Database schema design](docs/design/).
 - [Online demo](docs/setup.md#7-online-demo-interactive-replay): an interactive replay of real stories, hosted on Vercel with no backend or keys.
 
@@ -142,7 +160,8 @@ PostgreSQL and browser tests are skipped unless a test database and Playwright's
 ## Limitations
 
 - Dreamina generates every frame, so on-screen text and numbers in the video can come out distorted. The final review is always done by a person.
-- Windows only, one editor on one computer; the API listens on `127.0.0.1` only.
+- One editor. On a desktop the API listens on `127.0.0.1` with no login; on a server it refuses to start without one.
+- The video step and publishing drive the editor's own Edge, so they run on Windows; the cloud stack stops a story before the video step.
 - Only X API spending is metered and capped; Gemini and Dreamina costs are not tracked per job.
 - Dreamina and X page selectors can break when those sites change.
 

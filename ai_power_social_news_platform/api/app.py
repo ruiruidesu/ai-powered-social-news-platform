@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from ..asset_collector import UPLOAD_TYPES, FileStore, edge_capture
@@ -21,6 +21,7 @@ from ..asset_collector.gather import png_size
 from ..db import Conflict, Database, NotFound
 from pathlib import Path as _Path
 from ..db.reviewer import IGNORE_REASONS, SELECT_REASONS, SKIP_REASONS, ReviewerStore
+from .auth import COOKIE, SESSION_SECONDS, AuthConfig, Throttle, check_password, session_valid, sign_session
 
 
 class IgnoreBody(BaseModel):
@@ -54,6 +55,14 @@ class PickBody(BaseModel):
     selected: bool
 
 
+class LoginBody(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+# Reachable without a session: logging in, and a bare liveness check for Docker.
+PUBLIC_PATHS = {"/api/auth/login", "/api/auth/logout", "/api/auth/status", "/api/ping"}
+
+
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 
 
@@ -62,7 +71,7 @@ ROOT_DIR = _Path(__file__).resolve().parents[2]
 
 def create_app(store: ReviewerStore | None = None, *, database_url: str | None = None,
                reviewer: str | None = None, daily_budget_usd: float = 5.0, asset_store: FileStore | None = None,
-               edge: Any = None, dreamina: Any = None,
+               edge: Any = None, dreamina: Any = None, auth: AuthConfig | None = None,
                allowed_origins: tuple[str, ...] = ("http://localhost:3000",
                                                                                  "http://127.0.0.1:3000")) -> FastAPI:
     state: dict[str, ReviewerStore] = {}
@@ -87,6 +96,49 @@ def create_app(store: ReviewerStore | None = None, *, database_url: str | None =
     app = FastAPI(title="Social News Desk API", version="0.1", lifespan=lifespan)
     app.add_middleware(CORSMiddleware, allow_origins=list(allowed_origins),
                        allow_methods=["GET", "POST", "PUT"], allow_headers=["Content-Type"])
+
+    throttle = Throttle()
+
+    def logged_in(request: Request) -> bool:
+        return auth is None or session_valid(request.cookies.get(COOKIE), auth.session_secret)
+
+    @app.middleware("http")
+    async def require_login(request: Request, call_next):
+        path = request.url.path
+        if path.startswith("/api/") and path not in PUBLIC_PATHS and request.method != "OPTIONS" \
+                and not logged_in(request):
+            return JSONResponse(status_code=401, content={"detail": "Login required."})
+        return await call_next(request)
+
+    @app.get("/api/ping")
+    def ping():
+        return {"ok": True}
+
+    @app.get("/api/auth/status")
+    def auth_status(request: Request):
+        return {"auth_required": auth is not None, "logged_in": logged_in(request)}
+
+    @app.post("/api/auth/login", status_code=204)
+    def login(body: LoginBody, request: Request):
+        if auth is None:
+            return Response(status_code=204)
+        client = request.client.host if request.client else "unknown"
+        if throttle.blocked(client):
+            raise HTTPException(429, "Too many wrong passwords. Wait 15 minutes and try again.")
+        if not check_password(body.password, auth.password_hash):
+            throttle.fail(client)
+            raise HTTPException(401, "Wrong password.")
+        throttle.succeed(client)
+        response = Response(status_code=204)
+        response.set_cookie(COOKIE, sign_session(auth.session_secret), max_age=SESSION_SECONDS, httponly=True,
+                            samesite="lax", secure=request.url.scheme == "https", path="/")
+        return response
+
+    @app.post("/api/auth/logout", status_code=204)
+    def logout():
+        response = Response(status_code=204)
+        response.delete_cookie(COOKIE, path="/")
+        return response
 
     @app.exception_handler(Conflict)
     async def conflict(_: Request, exc: Conflict):

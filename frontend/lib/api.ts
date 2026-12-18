@@ -311,6 +311,15 @@ export class ApiError extends Error {
   }
 }
 
+/** The API answers 401 when a login is required: go to the login page and come back afterwards. */
+function goToLogin(path: string) {
+  if (typeof window === "undefined" || path.startsWith("/api/auth/") || window.location.pathname === "/login") return;
+  const here = window.location.pathname + window.location.search;
+  window.location.assign(`/login?next=${encodeURIComponent(here)}`);
+}
+
+export interface AuthStatus { auth_required: boolean; logged_in: boolean }
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (DEMO) return ((init?.method ?? "GET") === "GET" ? demoGet(path) : demoAction(path)) as Promise<T>;
   let res: Response;
@@ -323,6 +332,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new ApiError(0, "Can’t reach the API. Is it running on port 8000?");
   }
+  if (res.status === 401) goToLogin(path);
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -344,6 +354,7 @@ async function upload(path: string, file: File): Promise<{ id: number | null; du
   } catch {
     throw new ApiError(0, "Can’t reach the API. Is it running on port 8000?");
   }
+  if (res.status === 401) goToLogin(path);
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -358,6 +369,10 @@ const post = <T,>(path: string, body?: unknown) =>
   request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const api = {
+  authStatus: () => (DEMO ? Promise.resolve<AuthStatus>({ auth_required: false, logged_in: true })
+    : request<AuthStatus>("/api/auth/status")),
+  login: (password: string) => post<void>("/api/auth/login", { password }),
+  logout: () => post<void>("/api/auth/logout"),
   health: () => request<{ ok: boolean; reviewer: string }>("/api/health"),
   summary: () => request<Summary>("/api/summary"),
   trends: () => request<Trend[]>("/api/trends"),

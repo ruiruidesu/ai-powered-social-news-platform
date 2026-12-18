@@ -9,14 +9,24 @@ import { usePoll } from "@/lib/usePoll";
 
 export default function Nav() {
   const path = usePathname();
+  const onLogin = path === "/login";
   const { data, error } = usePoll(async () => {
-    const [health, summary] = await Promise.all([api.health(), api.summary()]);
-    return { reviewer: health.reviewer, summary } as { reviewer: string; summary: Summary };
-  }, 30_000);
+    if (onLogin) return null;
+    const [health, summary, auth] = await Promise.all([api.health(), api.summary(), api.authStatus()]);
+    return { reviewer: health.reviewer, summary, signOut: auth.auth_required } as
+      { reviewer: string; summary: Summary; signOut: boolean };
+  }, 30_000, [onLogin]);
 
   const s = data?.summary;
   const todayCount = s ? s.spikes_open + s.awaiting_selection : null;
   const active = (href: string) => (href === "/" ? path === "/" || path.startsWith("/stories") : path.startsWith(href));
+
+  if (onLogin) return null;
+
+  async function signOut() {
+    await api.logout();
+    window.location.assign("/login");
+  }
 
   return (
     <nav className="nav" aria-label="Main navigation">
@@ -50,6 +60,8 @@ export default function Nav() {
           <>
             <span className="dot" />{DEMO ? "Read-only demo" : `Signed in as ${data.reviewer}`}
             <br />Trends pulled {clock(s?.last_success)}
+            {data.signOut && (<><br /><button type="button" className="btn-text" style={{ padding: 0, height: "auto" }}
+                                              onClick={signOut}>Sign out</button></>)}
           </>
         ) : (
           "Connecting…"

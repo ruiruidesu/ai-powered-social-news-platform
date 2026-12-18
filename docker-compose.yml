@@ -1,0 +1,133 @@
+# Social News Desk in Docker: the cloud part of the desk on one server.
+#
+#   cp deploy/.env.example .env      # fill it in (see docs/deploy-aws.md)
+#   docker compose pull               # ready-made images from GitHub (or: docker compose build)
+#   docker compose up -d              # everything except the collector
+#   docker compose --profile collector up -d   # also pull X Trends and posts (costs X API money)
+#
+# Runs here: PostgreSQL, the API, the editor UI, the orchestrator, the writer (verification, assets,
+# scripts) and, with the profile, the collector. Caddy serves it all over HTTPS on one domain.
+# Not here: the studio (Dreamina and publishing in your own Edge), which stays on your computer.
+
+name: newsdesk
+
+x-backend: &backend
+  image: ghcr.io/${GITHUB_OWNER:-ruiruidesu}/newsdesk-backend:${IMAGE_TAG:-latest}
+  build:
+    context: .
+  restart: unless-stopped
+  volumes:
+    - state:/app/state
+  depends_on:
+    setup:
+      condition: service_completed_successfully
+
+# One login per service, as on the desktop (db.setup creates them with these passwords).
+x-db-urls:
+  api: &url-api postgresql://newsdesk_api:${DB_PASSWORD_API}@db:5432/newsdesk
+  orchestrator: &url-orchestrator postgresql://newsdesk_orchestrator:${DB_PASSWORD_ORCHESTRATOR}@db:5432/newsdesk
+  collector: &url-collector postgresql://newsdesk_collector:${DB_PASSWORD_COLLECTOR}@db:5432/newsdesk
+  writer: &url-writer postgresql://newsdesk_writer:${DB_PASSWORD_WRITER}@db:5432/newsdesk
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # One-shot on every start: creates the database, applies migrations, sets the service logins.
+  setup:
+    <<: *backend
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["python", "-m", "ai_power_social_news_platform.db.setup", "--host", "db",
+              "--admin-password-env", "POSTGRES_PASSWORD", "--passwords-from-env", "--no-env-file"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_PASSWORD_API: ${DB_PASSWORD_API:?Set DB_PASSWORD_API in .env}
+      DB_PASSWORD_ORCHESTRATOR: ${DB_PASSWORD_ORCHESTRATOR:?Set DB_PASSWORD_ORCHESTRATOR in .env}
+      DB_PASSWORD_COLLECTOR: ${DB_PASSWORD_COLLECTOR:?Set DB_PASSWORD_COLLECTOR in .env}
+      DB_PASSWORD_WRITER: ${DB_PASSWORD_WRITER:?Set DB_PASSWORD_WRITER in .env}
+      REVIEWER_NAME: ${REVIEWER_NAME:-Rui}
+
+  api:
+    <<: *backend
+    command: ["python", "-m", "ai_power_social_news_platform.api", "--host", "0.0.0.0", "--behind-proxy"]
+    environment:
+      DATABASE_URL_API: *url-api
+      REVIEWER_NAME: ${REVIEWER_NAME:-Rui}
+      DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-5}
+      NEWSDESK_PASSWORD_HASH: ${NEWSDESK_PASSWORD_HASH:?Set NEWSDESK_PASSWORD_HASH (see docs/deploy-aws.md)}
+      NEWSDESK_SESSION_SECRET: ${NEWSDESK_SESSION_SECRET:?Set NEWSDESK_SESSION_SECRET (see docs/deploy-aws.md)}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ping', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  orchestrator:
+    <<: *backend
+    command: ["python", "-m", "ai_power_social_news_platform.workers", "orchestrator"]
+    environment:
+      DATABASE_URL_ORCHESTRATOR: *url-orchestrator
+      TRENDS_INTERVAL_MINUTES: ${TRENDS_INTERVAL_MINUTES:-30}
+
+  writer:
+    <<: *backend
+    command: ["python", "-m", "ai_power_social_news_platform.workers", "writer"]
+    environment:
+      DATABASE_URL_WRITER: *url-writer
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
+      GEMINI_MODEL: ${GEMINI_MODEL:?Set GEMINI_MODEL in .env}
+
+  collector:
+    <<: *backend
+    profiles: ["collector"]
+    command: ["python", "-m", "ai_power_social_news_platform.workers", "collector"]
+    environment:
+      DATABASE_URL_COLLECTOR: *url-collector
+      X_BEARER_TOKEN: ${X_BEARER_TOKEN:?Set X_BEARER_TOKEN in .env}
+      TRENDS_WOEID: ${TRENDS_WOEID:-23424977}
+      DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-5}
+
+  web:
+    image: ghcr.io/${GITHUB_OWNER:-ruiruidesu}/newsdesk-web:${IMAGE_TAG:-latest}
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+      - web
+
+volumes:
+  pgdata:
+  state:
+  caddy_data:
+  caddy_config:
