@@ -39,6 +39,7 @@ export default function TodayPage() {
 
   const s = data?.summary;
   const interval = s?.trends_interval_minutes ?? null;
+  const paused = !!s?.trends_paused;
   return (
     <div className="page">
       <header className="row" style={{ alignItems: "flex-end", gap: 20 }}>
@@ -46,7 +47,7 @@ export default function TodayPage() {
           <div className="eyebrow">TODAY · {today()}</div>
           <h1 className="title">Today’s trends</h1>
           <p className="sub">
-            United States · X Trends pulled automatically ·{" "}
+            United States · {paused ? "automatic X Trends pulls paused" : "X Trends pulled automatically"} ·{" "}
             {s?.pending ? "pull queued…" : s?.last_success ? `last pulled ${clock(s.last_success)}` : "not pulled yet"}
           </p>
         </div>
@@ -80,7 +81,7 @@ export default function TodayPage() {
       <div className="row" role="group" aria-label="How often to pull X Trends">
         <span className="hint">Pull Trends every</span>
         {TRENDS_INTERVALS.map(({ minutes, text }) => {
-          const on = interval === minutes;
+          const on = !paused && interval === minutes;
           return (
             <button key={minutes} type="button" className={`chip-btn ${on ? "on" : ""}`} aria-pressed={on}
                     disabled={!s || busy !== null}
@@ -93,8 +94,22 @@ export default function TodayPage() {
             </button>
           );
         })}
+        <button type="button" className={`chip-btn ${paused ? "on" : ""}`} aria-pressed={paused}
+                disabled={!s || busy !== null}
+                onClick={() => act("pause", async () => {
+                  await api.setTrendsPaused(!paused);
+                  setMessage({ text: paused
+                    ? "Automatic Trends pulls resumed."
+                    : "Automatic Trends pulls paused: no X API calls for Trends until you pick an interval or click Paused again. Refresh now still pulls once.",
+                    tone: "info" });
+                  reload();
+                })}>
+          Paused
+        </button>
         <span className="hint">
-          {!s ? "" : interval === null
+          {!s ? "" : paused
+            ? "No automatic pulls, $0/day for Trends"
+            : interval === null
             ? "Using the .env default (30 min unless set)"
             : `≈ $${((24 * 60) / interval * TRENDS_PULL_USD).toFixed(2)}/day for Trends; post reads are extra`}
         </span>

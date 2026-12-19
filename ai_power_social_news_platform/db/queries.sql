@@ -275,7 +275,8 @@ SELECT DISTINCT s.id, s.status FROM stories s JOIN stage_runs r ON r.story_id = 
 -- name: Q31_trends_state
 SELECT (SELECT max(finished_at) FROM stage_runs WHERE stage = 'trends' AND status = 'succeeded') AS last_success,
        EXISTS (SELECT 1 FROM stage_runs WHERE stage = 'trends' AND status IN ('queued', 'running')) AS pending,
-       (SELECT trends_interval_minutes FROM desk_settings) AS trends_interval_minutes;
+       (SELECT trends_interval_minutes FROM desk_settings) AS trends_interval_minutes,
+       (SELECT trends_paused FROM desk_settings) AS trends_paused;
 
 -- name: Q32_story_detail
 SELECT s.id, s.title, s.topic_key, s.origin, s.status, s.opened_at, s.updated_at,
@@ -373,7 +374,9 @@ SELECT s.id, s.title, s.origin,
   FROM stories s WHERE s.id = %(story_id)s;
 
 -- name: Q46_set_trends_interval
-UPDATE desk_settings SET trends_interval_minutes = %(minutes)s, updated_by = %(by)s, updated_at = now()
+-- Choosing an interval also resumes a paused pull.
+UPDATE desk_settings SET trends_interval_minutes = %(minutes)s, trends_paused = false,
+       updated_by = %(by)s, updated_at = now()
 RETURNING trends_interval_minutes;
 
 -- name: Q47_spend_24h
@@ -737,3 +740,8 @@ SELECT s.observed_at, r.tweet_count, r.rank
   FROM trend_rows r JOIN trend_snapshots s ON s.id = r.snapshot_id
  WHERE r.trend_key = %(key)s AND s.observed_at BETWEEN %(until)s - interval '6 hours' AND %(until)s
  ORDER BY s.observed_at;
+
+-- name: Q100_set_trends_paused
+-- Pause or resume the automatic Trends pull (the orchestrator reads it on its next tick).
+UPDATE desk_settings SET trends_paused = %(paused)s, updated_by = %(by)s, updated_at = now()
+RETURNING trends_paused;

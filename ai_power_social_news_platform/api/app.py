@@ -43,6 +43,10 @@ class IntervalBody(BaseModel):
     minutes: Literal[15, 30, 60]
 
 
+class PausedBody(BaseModel):
+    paused: bool
+
+
 class HandleBody(BaseModel):
     handle: str = Field(min_length=1, max_length=15)
 
@@ -179,6 +183,10 @@ def create_app(store: ReviewerStore | None = None, *, database_url: str | None =
     @app.put("/api/settings/trends-interval")
     def set_trends_interval(body: IntervalBody):
         return {"trends_interval_minutes": s().set_trends_interval(body.minutes)}
+
+    @app.put("/api/settings/trends-paused")
+    def set_trends_paused(body: PausedBody):
+        return {"trends_paused": s().set_trends_paused(body.paused)}
 
     @app.post("/api/trends/{trigger_id}/open")
     def open_trend(trigger_id: int):

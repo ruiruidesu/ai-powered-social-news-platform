@@ -78,6 +78,12 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(r.json(), {"trends_interval_minutes": 15})
         self.assertEqual(c.get("/api/summary").json()["trends_interval_minutes"], 15)
         self.assertEqual(c.put("/api/settings/trends-interval", json={"minutes": 20}).status_code, 422)
+        self.assertFalse(c.get("/api/summary").json()["trends_paused"])
+        self.assertEqual(c.put("/api/settings/trends-paused", json={"paused": True}).json(), {"trends_paused": True})
+        self.assertTrue(c.get("/api/summary").json()["trends_paused"])
+        self.assertEqual(c.put("/api/settings/trends-paused", json={}).status_code, 422)
+        c.put("/api/settings/trends-interval", json={"minutes": 60})  # picking an interval resumes
+        self.assertFalse(c.get("/api/summary").json()["trends_paused"])
 
 
 if __name__ == "__main__":

@@ -100,8 +100,13 @@ class ReviewerStore:
             s.sql("INSERT INTO stage_runs (stage) VALUES ('trends')")
             return True
 
+    def set_trends_paused(self, paused: bool) -> bool:
+        """Stop or restart the automatic Trends pull; the orchestrator reads it on its next tick."""
+        with self.db.session() as s:
+            return s.one("Q100_set_trends_paused", paused=bool(paused), by=self.reviewer)["trends_paused"]
+
     def set_trends_interval(self, minutes: int) -> int:
-        """How often Trends are pulled; the orchestrator reads it on its next tick."""
+        """How often Trends are pulled (and resume if paused); the orchestrator reads it on its next tick."""
         if minutes not in TRENDS_INTERVALS:
             raise Conflict(f"Interval must be one of {', '.join(map(str, TRENDS_INTERVALS))} minutes.")
         with self.db.session() as s:

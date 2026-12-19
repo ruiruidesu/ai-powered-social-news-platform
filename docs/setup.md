@@ -145,7 +145,7 @@ All settings are read from `.env` in the repository root. Environment variables 
 | `DATABASE_URL_COLLECTOR` | Yes | Collector | Written by `db.setup` |
 | `DATABASE_URL_WRITER` | Yes | Writer, Studio | Written by `db.setup` |
 | `REVIEWER_NAME` | Yes | API | Name stored with every editor decision; written by `db.setup` |
-| `TRENDS_INTERVAL_MINUTES` | No | Orchestrator | Trends pull interval before one is chosen on the web page (default `30`; the page offers 15 / 30 / 60) |
+| `TRENDS_INTERVAL_MINUTES` | No | Orchestrator | Trends pull interval before one is chosen on the web page (default `30`; the page offers 15 / 30 / 60, or Paused) |
 | `TRENDS_WOEID` | No | Collector | Trends location as a WOEID (default `23424977`, United States) |
 | `DAILY_BUDGET_USD` | No | Collector, API | X API spending cap in US dollars for any 24 hours, Trends and post reads together (default `5`) |
 | `FFMPEG` | If not on `PATH` | Studio, `video_maker` | Full path to `ffmpeg.exe` |

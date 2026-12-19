@@ -3,7 +3,8 @@
 One tick:
 1. Expired leases (crashed workers) are failed and retried, or marked dead.
 2. A Trends pull is queued when the last one is older than the interval
-   (desk_settings.trends_interval_minutes if set in the frontend, else .env).
+   (desk_settings.trends_interval_minutes if set in the frontend, else .env), unless the person
+   paused it in the frontend (desk_settings.trends_paused).
 3. Stories in `collecting` get a collect job, `verifying` a verify job,
    `writing` a write job. A story gets an assets job when its picked posts
    are confirmed and again when a verification finishes.
@@ -39,7 +40,9 @@ def tick(db: Database, *, trends_interval: timedelta, now: datetime | None = Non
         # The interval chosen in the frontend wins; trends_interval (from .env) is the default.
         if state["trends_interval_minutes"] is not None:
             trends_interval = timedelta(minutes=state["trends_interval_minutes"])
-        if not state["pending"] and (state["last_success"] is None or now - state["last_success"] >= trends_interval):
+        # Paused in the frontend: no scheduled pull (Refresh now still queues one; the collector runs it).
+        if (not state["trends_paused"] and not state["pending"]
+                and (state["last_success"] is None or now - state["last_success"] >= trends_interval)):
             s.sql("INSERT INTO stage_runs (stage) VALUES ('trends')")
             counts["trends_queued"] = 1
 

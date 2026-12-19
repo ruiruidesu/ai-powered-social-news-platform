@@ -29,7 +29,7 @@ def wipe() -> None:
             "SELECT tablename FROM pg_tables WHERE schemaname = 'news'"
             " AND tablename NOT IN ('story_transitions', 'desk_settings')")]
         conn.execute("TRUNCATE " + ", ".join(f"news.{t}" for t in tables) + " RESTART IDENTITY CASCADE")
-        conn.execute("UPDATE news.desk_settings SET trends_interval_minutes = NULL, updated_by = NULL, updated_at = NULL")
+        conn.execute("UPDATE news.desk_settings SET trends_interval_minutes = NULL, trends_paused = false, updated_by = NULL, updated_at = NULL")
 
 
 FILLER = [{"trend_name": f"Filler {i}", "tweet_count": 50000} for i in range(5)]

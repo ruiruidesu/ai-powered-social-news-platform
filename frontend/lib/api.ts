@@ -27,6 +27,7 @@ export interface Summary {
   last_success: string | null;
   pending: boolean;
   trends_interval_minutes: number | null; // null: the .env default (30)
+  trends_paused?: boolean; // automatic Trends pulls stopped from the Today page (absent in old demo data)
 }
 
 export interface TrendPoint { at: string; tweet_count: number | null; rank: number }
@@ -382,6 +383,11 @@ export const api = {
     request<{ trends_interval_minutes: number }>("/api/settings/trends-interval", {
       method: "PUT",
       body: JSON.stringify({ minutes }),
+    }),
+  setTrendsPaused: (paused: boolean) =>
+    request<{ trends_paused: boolean }>("/api/settings/trends-paused", {
+      method: "PUT",
+      body: JSON.stringify({ paused }),
     }),
   openTrend: (id: number) => post<{ story_id: number }>(`/api/trends/${id}/open`),
   ignoreTrend: (id: number, reason: string) => post<void>(`/api/trends/${id}/ignore`, { reason }),

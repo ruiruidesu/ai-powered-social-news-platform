@@ -8,7 +8,7 @@ The navigation bar has four pages:
 
 | Page | Address | What it shows |
 |---|---|---|
-| Today | `/` | Spiking topics with trend lines, today's counts, X API spend in the last 24 h, the Trends interval |
+| Today | `/` | Spiking topics with trend lines, today's counts, X API spend in the last 24 h, the Trends interval and its **Paused** switch |
 | Pipeline | `/pipeline` | Every story as a column per stage, including failed jobs |
 | Review | `/review` | Stories waiting on a decision from you |
 | Published | `/published` | Stories that reached X |
@@ -29,7 +29,7 @@ The navigation bar has four pages:
 
 | Step | Service | Cost control |
 |---|---|---|
-| Trends pull | X API | About $0.01 per pull; interval set on the Today page |
+| Trends pull | X API | About $0.01 per pull; interval set on the Today page, where **Paused** stops the automatic pulls |
 | Post search | X API | Billed per post and user read; stops when `DAILY_BUDGET_USD` (default $5 per 24 h) is reached |
 | Verification | Gemini + Google Search | One call per verification; Google Search grounding requires billing on the Gemini project |
 | Video review | Gemini | Only videos you picked, each watched once at low resolution, result cached by file hash |

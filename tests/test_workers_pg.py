@@ -64,6 +64,25 @@ class WorkerFlowTests(unittest.TestCase):
                 s.all("Q46_set_trends_interval", minutes=5, by="Rui")
         self.assertEqual(self.store.summary()["trends_interval_minutes"], 15)
 
+    def test_paused_in_frontend_stops_scheduled_pulls_until_resumed(self) -> None:
+        self.assertFalse(self.store.summary()["trends_paused"])
+        self.assertTrue(self.store.set_trends_paused(True))
+        self.assertEqual(self.tick(HOUR)["trends_queued"], 0)  # never pulled, but paused: nothing queued
+        self.assertTrue(self.store.request_trends_refresh())  # Refresh now still queues one pull
+        self.collector.run_once()
+        self.assertEqual(self.tick(HOUR)["trends_queued"], 0)
+        self.assertFalse(self.store.set_trends_paused(False))
+        with self.orch.session() as s:  # pretend the last pull finished long ago
+            s.sql("UPDATE stage_runs SET finished_at = now() - interval '2 hours' WHERE stage = 'trends'")
+        self.assertEqual(self.tick(HOUR)["trends_queued"], 1)
+        self.collector.run_once()
+        self.store.set_trends_paused(True)
+        self.assertEqual(self.store.set_trends_interval(30), 30)  # choosing an interval resumes
+        self.assertFalse(self.store.summary()["trends_paused"])
+        with self.assertRaises(Exception):  # the orchestrator's login may read the switch, not flip it
+            with self.orch.session() as s:
+                s.all("Q100_set_trends_paused", paused=True, by="orchestrator")
+
     def test_cooldown_blocks_a_second_trigger(self) -> None:
         self.pull_trends(4)
         self.assertEqual(len(self.store.trends()), 1)
