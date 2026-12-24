@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from ..config import XSettings
+from ..telemetry import external_call
 
 
 API_BASE = "https://api.x.com/2"
@@ -90,6 +91,10 @@ class XClient:
         return self._get_text(path, params)[0]
 
     def _get_text(self, path: str, params: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        with external_call("X API", "trends" if path.startswith("/trends") else "search"):
+            return self._request(path, params)
+
+    def _request(self, path: str, params: dict[str, Any]) -> tuple[dict[str, Any], str]:
         request = Request(
             f"{API_BASE}{path}?{urlencode(params)}",
             headers={"Authorization": f"Bearer {self._settings.bearer_token}",

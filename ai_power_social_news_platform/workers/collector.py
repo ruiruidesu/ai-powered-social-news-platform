@@ -31,6 +31,7 @@ from ..db import Database
 from ..news_collector.agent import engagement_score
 from ..news_collector.scoring import noise_flags, velocity_score
 from ..news_collector.spike_detector import SpikeConfig, SpikeDetector, build_query, parse_trends
+from ..telemetry import recording
 
 log = logging.getLogger("newsdesk.collector")
 ACTOR = "collector"
@@ -95,12 +96,13 @@ class Collector:
 
     def _run(self, stage: str, job: dict[str, Any]) -> None:
         try:
-            if stage == "trends":
-                self._trends(job["id"])
-            elif stage == "collect":
-                self._collect(job["id"], job["story_id"])
-            else:
-                self._expand(job["id"], job["story_id"], job.get("params") or {})
+            with recording(self.db, job["id"]):
+                if stage == "trends":
+                    self._trends(job["id"])
+                elif stage == "collect":
+                    self._collect(job["id"], job["story_id"])
+                else:
+                    self._expand(job["id"], job["story_id"], job.get("params") or {})
         except Exception as exc:  # report, never crash the loop
             message = f"{type(exc).__name__}: {exc}"[:500]
             log.warning("%s job %s failed: %s", stage, job["id"], message)

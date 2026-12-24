@@ -25,6 +25,7 @@ from google.genai import errors, types
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..config import Settings
+from ..telemetry import external_call
 from ..text_summarizer.llm_client import LLMError, billing_hint
 
 PROMPT = Path(__file__).with_name("prompts") / "verify_prompt.md"
@@ -143,29 +144,31 @@ class GeminiVerifier:
             response_json_schema=wire_schema(VerifyOutput.model_json_schema()),
             max_output_tokens=24000,
         )
-        try:
-            with genai.Client(
-                api_key=self.settings.api_key,
-                http_options=types.HttpOptions(timeout=240_000, retry_options=types.HttpRetryOptions(attempts=2)),
-            ) as client:
-                response = client.models.generate_content(
-                    model=self.settings.model, contents=build_prompt_input(topic, as_of, posts), config=config)
-        except errors.APIError as exc:
-            hint = (" (429 with search on: the Gemini project needs billing enabled for Google Search)"
-                    if exc.code == 429 else billing_hint(exc.code))
-            raise LLMError(f"Gemini request failed ({type(exc).__name__}, status={exc.code}){hint}.") from None
-        feedback = response.prompt_feedback
-        if feedback is not None and feedback.block_reason is not None:
-            raise LLMError(f"The model declined this request ({feedback.block_reason}).")
-        if not response.candidates:
-            raise LLMError("Model response contained no candidates.")
-        candidate = response.candidates[0]
-        if candidate.finish_reason != types.FinishReason.STOP:
-            raise LLMError(f"Model response was not completed (finish_reason={candidate.finish_reason}).")
-        try:
-            output = parse_output(strip_fence(response.text or ""))
-        except (ValidationError, ValueError):
-            raise LLMError("Verifier output did not match the required schema.") from None
+        with external_call("Gemini", "verify") as call:
+            try:
+                with genai.Client(
+                    api_key=self.settings.api_key,
+                    http_options=types.HttpOptions(timeout=240_000, retry_options=types.HttpRetryOptions(attempts=2)),
+                ) as client:
+                    response = client.models.generate_content(
+                        model=self.settings.model, contents=build_prompt_input(topic, as_of, posts), config=config)
+                    call.used(response, self.settings.model)
+            except errors.APIError as exc:
+                hint = (" (429 with search on: the Gemini project needs billing enabled for Google Search)"
+                        if exc.code == 429 else billing_hint(exc.code))
+                raise LLMError(f"Gemini request failed ({type(exc).__name__}, status={exc.code}){hint}.") from None
+            feedback = response.prompt_feedback
+            if feedback is not None and feedback.block_reason is not None:
+                raise LLMError(f"The model declined this request ({feedback.block_reason}).")
+            if not response.candidates:
+                raise LLMError("Model response contained no candidates.")
+            candidate = response.candidates[0]
+            if candidate.finish_reason != types.FinishReason.STOP:
+                raise LLMError(f"Model response was not completed (finish_reason={candidate.finish_reason}).")
+            try:
+                output = parse_output(strip_fence(response.text or ""))
+            except (ValidationError, ValueError):
+                raise LLMError("Verifier output did not match the required schema.") from None
         grounding = candidate.grounding_metadata
         results = [{"title": c.web.title or "", "uri": c.web.uri or ""}
                    for c in (grounding.grounding_chunks or [] if grounding else []) if c.web]
@@ -249,23 +252,32 @@ def fetch_page(url: str, client: httpx.Client) -> FetchedPage | None:
     """GET a cited page; None if it is not a public page that answers 200 with HTML or text."""
     if not public_http_url(url):
         return None
+    with external_call("Cited web page", "fetch") as call:
+        page, call.error = _fetch(url, client)
+    return page
+
+
+def _fetch(url: str, client: httpx.Client) -> tuple[FetchedPage | None, str | None]:
+    """The page, or why there is none."""
     try:
         with client.stream("GET", url) as response:
-            if response.status_code != 200 or not public_http_url(str(response.url)):
-                return None
+            if response.status_code != 200:
+                return None, f"HTTP {response.status_code}"
+            if not public_http_url(str(response.url)):
+                return None, "redirected to an address that is not public"
             kind = response.headers.get("content-type", "")
             if not any(t in kind for t in ("text/html", "text/plain", "application/xhtml", "application/pdf")):
-                return None
+                return None, "not a readable page type"
             digest, size = hashlib.sha256(), 0
             for chunk in response.iter_bytes():
                 size += len(chunk)
                 if size > MAX_PAGE_BYTES:
-                    return None
+                    return None, "page too large"
                 digest.update(chunk)
             return FetchedPage(final_url=str(response.url), sha256=digest.hexdigest(),
-                               retrieved_at=datetime.now(timezone.utc))
-    except httpx.HTTPError:
-        return None
+                               retrieved_at=datetime.now(timezone.utc)), None
+    except httpx.HTTPError as exc:
+        return None, type(exc).__name__
 
 
 def http_client() -> httpx.Client:

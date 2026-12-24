@@ -53,6 +53,9 @@ export default function Nav() {
         Published
         {s && s.published > 0 ? <span className="nav-count">{s.published}</span> : null}
       </Link>
+      {!DEMO && (   // the demo has no workers to monitor
+        <Link href="/monitoring" className={`nav-link ${active("/monitoring") ? "active" : ""}`}>Monitoring</Link>
+      )}
       <div className="nav-foot">
         {error ? (
           <><span className="dot off" />API offline</>

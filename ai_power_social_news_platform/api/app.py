@@ -11,7 +11,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -20,6 +20,7 @@ from ..asset_collector import UPLOAD_TYPES, FileStore, edge_capture
 from ..asset_collector.gather import png_size
 from ..db import Conflict, Database, NotFound
 from pathlib import Path as _Path
+from ..db.metrics import metrics
 from ..db.reviewer import IGNORE_REASONS, SELECT_REASONS, SKIP_REASONS, ReviewerStore
 from .auth import COOKIE, SESSION_SECONDS, AuthConfig, Throttle, check_password, session_valid, sign_session
 
@@ -167,6 +168,10 @@ def create_app(store: ReviewerStore | None = None, *, database_url: str | None =
     @app.get("/api/summary")
     def summary():
         return s().summary()
+
+    @app.get("/api/metrics")
+    def monitoring(days: int = Query(30, ge=1, le=90)):
+        return metrics(s().db, days)
 
     @app.get("/api/trends")
     def trends():

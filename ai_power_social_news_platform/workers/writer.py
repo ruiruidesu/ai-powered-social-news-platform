@@ -39,6 +39,7 @@ from ..db.reviewer import RETRY_WRITING
 from ..evidence_provider.gemini_verifier import (
     FetchedPage, SourcePost, VerifyReply, asset_targets, fetch_page, http_client, resolve_claims,
 )
+from ..telemetry import recording
 from ..text_summarizer.input_loader import prepare_news
 from ..text_summarizer.schemas import SummarizerResult
 
@@ -97,7 +98,8 @@ class Writer:
             if job is None:
                 return done
             try:
-                self.gather_assets(job["story_id"])
+                with recording(self.db, job["id"]):
+                    self.gather_assets(job["story_id"])
                 with self.db.session() as s:
                     s.one("Q27_succeed_run", run_id=job["id"], cost_usd=None, code_version=self.code_version)
             except Exception as exc:
@@ -108,7 +110,8 @@ class Writer:
 
     def _run(self, stage: str, job: dict[str, Any]) -> None:
         try:
-            (self._verify if stage == "verify" else self._write)(job["id"], job["story_id"])
+            with recording(self.db, job["id"]):
+                (self._verify if stage == "verify" else self._write)(job["id"], job["story_id"])
         except Exception as exc:  # report, never crash the loop
             message = f"{type(exc).__name__}: {exc}"[:500]
             log.warning("%s job %s failed: %s", stage, job["id"], message)

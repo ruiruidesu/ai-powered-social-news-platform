@@ -118,6 +118,68 @@ export interface PublishedRow {
   reviewer: string;
 }
 
+// Monitoring (db/metrics.py). A null rate or time means "no data", never zero.
+export interface StageMetrics {
+  stage: string;
+  attempts: number;
+  failed_attempts: number;
+  failed_rate: number | null;
+  jobs: number;              // finished: succeeded, or given up after 4 attempts
+  jobs_succeeded: number;
+  jobs_retried: number;
+  retry_rate: number | null;
+  timed: number;             // successful runs the times below are from
+  median_s: number | null;
+  slowest_s: number | null;
+  x_usd: number;
+  last_error: string | null;
+  last_failed_at: string | null;
+}
+
+export interface QueueRow { stage: string; ready: number; later: number; running: number; ready_since: string | null }
+
+export interface ToolMetrics {
+  tool: string;
+  calls: number;
+  failures: number;
+  failure_rate: number | null;
+  last_error: string | null;
+  last_failed_at: string | null;
+}
+
+export interface TokenMetrics {
+  operation: string;
+  model: string | null;
+  calls: number;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  thinking_tokens: number | null;
+}
+
+export interface EndToEndStory {
+  id: number;
+  title: string;
+  published_at: string;
+  total_s: number;
+  person_s: number;   // waiting for the editor's picks, confirmations and approval
+  video_s: number;    // the video step, its Generate click included
+  stopped_s: number;  // stopped after failing
+  system_s: number;   // everything else
+}
+
+export interface Metrics {
+  days: number;
+  stages: StageMetrics[];
+  jobs: { finished: number; succeeded: number; retried: number; success_rate: number | null; retry_rate: number | null };
+  queue: QueueRow[];
+  stories: { opened: number; published: number; failed: number; dropped: number; in_progress: number; success_rate: number | null };
+  end_to_end: { median_s: number | null; median_person_s: number | null; stories: EndToEndStory[] };
+  tools: ToolMetrics[];
+  tokens: TokenMetrics[];
+  x_usd: number;
+  recording_since: string | null;  // first recorded external call; earlier ones were not counted
+}
+
 export interface BoardRow {
   id: number;
   title: string;
@@ -403,6 +465,7 @@ export const api = {
   abandon: (id: number, note: string) => post<void>(`/api/stories/${id}/abandon`, { note: note || null }),
   board: () => request<BoardRow[]>("/api/board"),
   published: () => request<PublishedRow[]>("/api/published"),
+  metrics: (days: number) => request<Metrics>(`/api/metrics?days=${days}`),
   protagonists: (id: number) => request<Protagonists>(`/api/stories/${id}/protagonists`),
   searchProtagonist: (id: number, handle: string) => post<{ queued: boolean }>(`/api/stories/${id}/protagonists`, { handle }),
   verification: (id: number) => request<Verification>(`/api/stories/${id}/verification`),

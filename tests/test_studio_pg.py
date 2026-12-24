@@ -139,6 +139,10 @@ class StudioTests(unittest.TestCase):
         info = self.store.studio(story_id)
         self.assertEqual(info["render"]["progress"]["phase"], "done")
         self.assertEqual(info["render"]["progress"]["cost"], "390")
+        self.assertGreaterEqual(info["render"]["progress"]["waited_s"], 0)   # Monitoring leaves this out of the time
+        with self.writer_db.session() as s:
+            calls = s.sql("SELECT tool, operation, error FROM tool_calls WHERE tool = 'Dreamina'")
+        self.assertEqual(calls, [{"tool": "Dreamina", "operation": "make video", "error": None}])
         self.assertEqual(float(info["video"]["duration_s"]), 30.08)
         self.assertTrue(info["video"]["file_url"].startswith(f"/api/stories/{story_id}/video/"))
         self.assertEqual(sorted(self.store.drafts(story_id)["artifacts"]),   # the video doesn't hide the drafts

@@ -38,6 +38,7 @@ from psycopg.types.json import Json
 from ..asset_collector.gather import ASSET_ROOT
 from ..contracts import HumanApproval, PublicationDraft, PublishedXPost, ShortVideo
 from ..db import Database
+from ..telemetry import external_call, recording
 from ..video_maker.dreamina import Cancelled, Generated, Plan, build_plans, narration_markers
 
 log = logging.getLogger("newsdesk.studio")
@@ -151,7 +152,8 @@ class Studio:
                 if job is None:
                     break
                 try:
-                    work(job["id"], job["story_id"])
+                    with recording(self.db, job["id"]):
+                        work(job["id"], job["story_id"])
                 except Exception as exc:   # report, never crash the loop
                     message = f"{type(exc).__name__}: {exc}"[:500]
                     log.warning("%s job %s failed: %s", stage, job["id"], message)
@@ -251,11 +253,18 @@ class Studio:
         specs = {sp["part"]: sp for sp in self._watch_specs(story_id, previous and previous["progress"], history,
                                                              skip_run=run_id)} if follow_visit else {}
 
-        progress: dict[str, Any] = {"edit_script": edit["id"], "parts": len(plans), "parts_done": 0, "made": []}
+        progress: dict[str, Any] = {"edit_script": edit["id"], "parts": len(plans), "parts_done": 0, "made": [],
+                                    "waited_s": 0.0}   # seconds spent waiting for the person's Generate click
+        last_report = time.monotonic()
         if follow_visit:
             progress["follow"] = True
 
         def report(phase: str, **details: Any) -> None:
+            nonlocal last_report
+            now = time.monotonic()
+            if progress.get("phase") == "ready":
+                progress["waited_s"] = round(progress["waited_s"] + now - last_report, 2)
+            last_report = now
             if phase == "preparing":   # a new part: forget the last part's cost and references
                 for key in ("cost", "references", "prompt", "percent", "workspace"):
                     progress.pop(key, None)
@@ -295,8 +304,9 @@ class Studio:
                     else:
                         progress["following"] = {"part": plan.part, "workspace": hit["workspace"], "record": hit["key"]}
                         report("following", workspace=hit["workspace"])
-                        made = self.follow(hit["workspace"], spec["known"], out_dir=out_dir / "parts",
-                                           report=report, keep_going=keep_going)
+                        with external_call("Dreamina", "follow", ignore=(Cancelled,)):
+                            made = self.follow(hit["workspace"], spec["known"], out_dir=out_dir / "parts",
+                                               report=report, keep_going=keep_going)
                         kept.parent.mkdir(parents=True, exist_ok=True)
                         made.path.replace(kept)
                         made_entry, path = entry(plan, made, kept), kept
@@ -304,15 +314,18 @@ class Studio:
                 elif (started := self._started_earlier(history, plan)) and self.follow:
                     # an earlier attempt saw this part generating (or done) in Dreamina and then failed,
                     # e.g. while saving: take that generation, never fill a new form for it
-                    made = self.follow(started, exclude, out_dir=out_dir / "parts", report=report, keep_going=keep_going)
+                    with external_call("Dreamina", "follow", ignore=(Cancelled,)):
+                        made = self.follow(started, exclude, out_dir=out_dir / "parts", report=report,
+                                           keep_going=keep_going)
                     kept.parent.mkdir(parents=True, exist_ok=True)
                     made.path.replace(kept)
                     made_entry, path = entry(plan, made, kept), kept
                     sidecar.write_text(json.dumps(made_entry))
                 else:
-                    made = self.make_video(plan, workdir=out_dir / f"run-{run_id}-inputs" / f"part{plan.part}",
-                                           out_dir=out_dir / "parts", report=report, keep_going=keep_going,
-                                           exclude=exclude)
+                    with external_call("Dreamina", "make video", ignore=(Cancelled,)):
+                        made = self.make_video(plan, workdir=out_dir / f"run-{run_id}-inputs" / f"part{plan.part}",
+                                               out_dir=out_dir / "parts", report=report, keep_going=keep_going,
+                                               exclude=exclude)
                     kept.parent.mkdir(parents=True, exist_ok=True)
                     made.path.replace(kept)
                     made_entry, path = entry(plan, made, kept), kept
@@ -412,7 +425,8 @@ class Studio:
                                  original_source_links=(),
                                  supporting_evidence_links=tuple(l["url"] for l in links))
         # The person's recorded approval (who, and the exact draft hash checked above); never made up here.
-        result = self.publish(draft, HumanApproval(True, draft, approval["reviewer"]))
+        with external_call("X website", "publish"):
+            result = self.publish(draft, HumanApproval(True, draft, approval["reviewer"]))
         with self.db.session() as s:
             s.all("Q91_insert_publication", story_id=story_id, approval_id=approval["id"], position=0, text=text,
                   evidence_id=None, x_post_id=result.post_id, url=result.post_url)

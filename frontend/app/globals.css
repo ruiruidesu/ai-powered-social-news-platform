@@ -161,3 +161,11 @@ a.tile:hover { border-color: var(--ink); color: inherit; }
 .job { padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; text-decoration: none; color: inherit; }
 a.job:hover { border-color: var(--ink); color: inherit; }
 .job.bad { border-color: #f3b8b3; }
+
+/* ---------- monitoring ---------- */
+.table.fit { min-width: 640px; }
+.table.fit th, .table.fit td { padding: 14px 12px; }
+.table.fit th:first-child { padding-left: 18px; }
+.table .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table .err { overflow-wrap: anywhere; font-size: 13px; color: var(--muted); }
+.bar { height: 8px; min-width: 2px; margin-top: 6px; border-radius: 0 4px 4px 0; background: var(--info); }

@@ -7,6 +7,7 @@ from google.genai import errors, types
 from pydantic import ValidationError
 
 from ..config import Settings
+from ..telemetry import external_call
 from .context_loader import Context
 from .schemas import GeneratedContent
 
@@ -53,33 +54,35 @@ class GeminiLLMClient:
             # Thinking tokens count against this limit, so it is well above the ~1k the script needs.
             max_output_tokens=16000,
         )
-        try:
-            with genai.Client(
-                api_key=self.settings.api_key,
-                http_options=types.HttpOptions(timeout=120_000, retry_options=types.HttpRetryOptions(attempts=3)),
-            ) as client:
-                response = client.models.generate_content(model=self.settings.model, contents=user, config=config)
-        except errors.APIError as exc:
-            # API exception text can contain request/server details; do not echo it.
-            raise LLMError(f"Gemini request failed ({type(exc).__name__}, status={exc.code}){billing_hint(exc.code)}.") from None
+        with external_call("Gemini", "write") as call:
+            try:
+                with genai.Client(
+                    api_key=self.settings.api_key,
+                    http_options=types.HttpOptions(timeout=120_000, retry_options=types.HttpRetryOptions(attempts=3)),
+                ) as client:
+                    response = client.models.generate_content(model=self.settings.model, contents=user, config=config)
+                    call.used(response, self.settings.model)
+            except errors.APIError as exc:
+                # API exception text can contain request/server details; do not echo it.
+                raise LLMError(f"Gemini request failed ({type(exc).__name__}, status={exc.code}){billing_hint(exc.code)}.") from None
 
-        feedback = response.prompt_feedback
-        if feedback is not None and feedback.block_reason is not None:
-            raise LLMError(f"The model declined this request ({feedback.block_reason}); no successful result was produced.")
-        if not response.candidates:
-            raise LLMError("Model response contained no candidates.")
-        reason = response.candidates[0].finish_reason
-        if reason != types.FinishReason.STOP:
-            raise LLMError(f"Model response was not completed (finish_reason={reason}).")
-        text = response.text
-        if not text:
-            raise LLMError("Model response did not contain the required structured output.")
-        try:
-            content = GeneratedContent.model_validate_json(text)
-        except ValidationError:
-            raise LLMError("Model output did not match the required schema.") from None
-        return LLMReply(
-            content=content,
-            model=response.model_version or self.settings.model,
-            response_id=response.response_id or "",
-        )
+            feedback = response.prompt_feedback
+            if feedback is not None and feedback.block_reason is not None:
+                raise LLMError(f"The model declined this request ({feedback.block_reason}); no successful result was produced.")
+            if not response.candidates:
+                raise LLMError("Model response contained no candidates.")
+            reason = response.candidates[0].finish_reason
+            if reason != types.FinishReason.STOP:
+                raise LLMError(f"Model response was not completed (finish_reason={reason}).")
+            text = response.text
+            if not text:
+                raise LLMError("Model response did not contain the required structured output.")
+            try:
+                content = GeneratedContent.model_validate_json(text)
+            except ValidationError:
+                raise LLMError("Model output did not match the required schema.") from None
+            return LLMReply(
+                content=content,
+                model=response.model_version or self.settings.model,
+                response_id=response.response_id or "",
+            )

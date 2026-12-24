@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from ..evidence_provider.gemini_verifier import canonical_url, public_http_url
+from ..telemetry import external_call
 
 log = logging.getLogger("newsdesk.assets")
 
@@ -399,10 +400,23 @@ class AssetGatherer:
             yield chunk
 
     def _safe_card(self, renderer: Renderer, x_id: str) -> PostCard:
-        try:
-            return renderer.post_card(x_id)
-        except Exception as exc:
-            return PostCard(None, error=f"post screenshot failed: {type(exc).__name__}")
+        with external_call("X post embed", "screenshot") as call:
+            try:
+                card = renderer.post_card(x_id)
+            except Exception as exc:
+                card = PostCard(None, error=f"post screenshot failed: {type(exc).__name__}")
+            call.error = card.error
+        return card
+
+    @staticmethod
+    def _safe_page(renderer: Renderer, url: str, quotes: list[str]) -> PageShots:
+        with external_call("Web page screenshot", "screenshot") as call:
+            try:
+                shots = renderer.page(url, quotes)
+            except Exception as exc:
+                shots = PageShots(None, error=f"page screenshot failed: {type(exc).__name__}")
+            call.error = shots.error
+        return shots
 
     def _media(self, story_id: int, key: str, index: int, m: dict[str, Any], card: PostCard, x_id: str, user: str,
                post_url: str, excerpt: str, client: httpx.Client) -> AssetRecord:
@@ -430,6 +444,12 @@ class AssetGatherer:
     def _download(self, story_id: int, base: AssetRecord, url: str, client: httpx.Client) -> AssetRecord:
         if not public_http_url(url):
             return base.failed("not a public address")
+        with external_call("X media download", "download") as call:
+            record = self._fetch_file(story_id, base, url, client)
+            call.error = record.error
+        return record
+
+    def _fetch_file(self, story_id: int, base: AssetRecord, url: str, client: httpx.Client) -> AssetRecord:
         try:
             with client.stream("GET", url) as r:
                 if r.status_code != 200:
@@ -472,10 +492,7 @@ class AssetGatherer:
             want_top = f"page:{eid}" not in have and url not in shot
             want_quotes = [q for q in e["quotes"] if f"page_quote:{eid}:{quote_keys[q]}" not in have]
             if want_top or want_quotes:
-                try:
-                    shots = renderer.page(url, want_quotes)
-                except Exception as exc:
-                    shots = PageShots(None, error=f"page screenshot failed: {type(exc).__name__}")
+                shots = self._safe_page(renderer, url, want_quotes)
                 if want_top:
                     base = AssetRecord(kind="page_shot", source_key=f"page:{eid}", attribution=publisher,
                                        description=f"Screenshot of {publisher} ({site})" +   # a bot check's title is not the page's
@@ -506,10 +523,7 @@ class AssetGatherer:
             log.info("assets: target %s", t["url"])
             site = (urlsplit(t["url"]).hostname or "").removeprefix("www.")
             publisher = t.get("publisher") or site
-            try:
-                shots = renderer.page(t["url"], [])
-            except Exception as exc:
-                shots = PageShots(None, error=f"page screenshot failed: {type(exc).__name__}")
+            shots = self._safe_page(renderer, t["url"], [])
             note = f" Suggested use: {t['why']}" if t.get("why") else ""
             if t.get("kind") == "video":
                 note += " (The video's page; to use the footage, get it from the publisher where its license allows.)"

@@ -745,3 +745,93 @@ SELECT s.observed_at, r.tweet_count, r.rank
 -- Pause or resume the automatic Trends pull (the orchestrator reads it on its next tick).
 UPDATE desk_settings SET trends_paused = %(paused)s, updated_by = %(by)s, updated_at = now()
 RETURNING trends_paused;
+
+-- name: Q101_insert_tool_call
+INSERT INTO tool_calls (run_id, tool, operation, error, model, input_tokens, output_tokens, thinking_tokens)
+VALUES (%(run_id)s, %(tool)s, %(operation)s, %(error)s, %(model)s, %(input_tokens)s, %(output_tokens)s, %(thinking_tokens)s);
+
+-- name: Q102_metrics_stages
+-- Monitoring, per stage. An attempt is one execution (succeeded or failed); a job is a chain of attempts
+-- that ended (succeeded, or `dead`: the extra row written when it gave up, which never executed).
+-- Durations are of attempts that produced something: a job that found the story had moved on ends as
+-- succeeded in no time (verify/write leave `model` empty then, render never reaches `done`). A render's
+-- time leaves out its wait for the person's Generate click (`waited_s`); older renders did not record
+-- that wait, so they have no duration here rather than a misleading one.
+WITH runs AS (
+  SELECT stage, status, attempt, error, finished_at, cost_usd,
+         CASE WHEN status <> 'succeeded' OR started_at IS NULL THEN NULL
+              WHEN stage IN ('verify', 'write') AND model IS NULL THEN NULL
+              WHEN stage = 'render' AND (progress->>'phase' IS DISTINCT FROM 'done' OR NOT progress ? 'waited_s') THEN NULL
+              ELSE greatest(extract(epoch FROM finished_at - started_at)
+                            - CASE WHEN stage = 'render' THEN (progress->>'waited_s')::numeric ELSE 0 END, 0)
+         END::float AS secs
+    FROM stage_runs
+   WHERE status IN ('succeeded', 'failed', 'dead') AND finished_at > now() - %(days)s * interval '1 day')
+SELECT stage::text AS stage,
+       count(*) FILTER (WHERE status IN ('succeeded', 'failed')) AS attempts,
+       count(*) FILTER (WHERE status = 'failed') AS failed_attempts,
+       count(*) FILTER (WHERE status IN ('succeeded', 'dead')) AS jobs,
+       count(*) FILTER (WHERE status = 'succeeded') AS jobs_succeeded,
+       count(*) FILTER (WHERE status = 'dead' OR (status = 'succeeded' AND attempt > 1)) AS jobs_retried,
+       count(secs) AS timed,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY secs) AS median_s,
+       max(secs) AS slowest_s,
+       coalesce(sum(cost_usd), 0)::float AS x_usd,
+       (array_agg(error ORDER BY finished_at DESC) FILTER (WHERE status = 'failed'))[1] AS last_error,
+       max(finished_at) FILTER (WHERE status = 'failed') AS last_failed_at
+  FROM runs GROUP BY stage;
+
+-- name: Q103_metrics_queue
+-- Monitoring, now: `ready` jobs should be picked up within seconds; an old one means its worker is not
+-- running or is busy. `later` jobs wait for their retry time.
+SELECT stage::text AS stage,
+       count(*) FILTER (WHERE status = 'queued' AND run_after <= now()) AS ready,
+       count(*) FILTER (WHERE status = 'queued' AND run_after > now()) AS later,
+       count(*) FILTER (WHERE status = 'running') AS running,
+       min(run_after) FILTER (WHERE status = 'queued' AND run_after <= now()) AS ready_since
+  FROM stage_runs WHERE status IN ('queued', 'running') GROUP BY stage;
+
+-- name: Q104_metrics_stories
+-- Monitoring: where the stories opened in the window are now.
+SELECT count(*) AS opened,
+       count(*) FILTER (WHERE status = 'published') AS published,
+       count(*) FILTER (WHERE status = 'failed') AS failed,
+       count(*) FILTER (WHERE status IN ('abandoned', 'rejected')) AS dropped,
+       count(*) FILTER (WHERE status NOT IN ('published', 'failed', 'abandoned', 'rejected')) AS in_progress
+  FROM stories WHERE opened_at > now() - %(days)s * interval '1 day';
+
+-- name: Q105_metrics_end_to_end
+-- Monitoring: opened to posted, for each story published in the window, split by who it was waiting on.
+WITH pub AS (
+  SELECT story_id, min(at) AS published_at FROM story_events WHERE to_status = 'published'
+   GROUP BY story_id HAVING min(at) > now() - %(days)s * interval '1 day'),
+spans AS (
+  SELECT e.story_id, e.to_status,
+         extract(epoch FROM lead(e.at) OVER (PARTITION BY e.story_id ORDER BY e.id) - e.at) AS secs
+    FROM story_events e JOIN pub ON pub.story_id = e.story_id AND e.at <= pub.published_at)
+SELECT s.id, s.title, pub.published_at,
+       coalesce(sum(secs), 0)::float AS total_s,
+       coalesce(sum(secs) FILTER (WHERE to_status IN ('awaiting_selection', 'verified', 'written', 'in_review')), 0)::float AS person_s,
+       coalesce(sum(secs) FILTER (WHERE to_status = 'rendering'), 0)::float AS video_s,
+       coalesce(sum(secs) FILTER (WHERE to_status = 'failed'), 0)::float AS stopped_s,
+       coalesce(sum(secs) FILTER (WHERE to_status NOT IN ('awaiting_selection', 'verified', 'written', 'in_review',
+                                                          'rendering', 'failed')), 0)::float AS system_s
+  FROM pub JOIN stories s ON s.id = pub.story_id JOIN spans ON spans.story_id = s.id
+ GROUP BY s.id, s.title, pub.published_at ORDER BY pub.published_at DESC;
+
+-- name: Q106_metrics_tools
+SELECT tool, count(*) AS calls, count(error) AS failures,
+       (array_agg(error ORDER BY id DESC) FILTER (WHERE error IS NOT NULL))[1] AS last_error,
+       max(at) FILTER (WHERE error IS NOT NULL) AS last_failed_at
+  FROM tool_calls WHERE at > now() - %(days)s * interval '1 day' GROUP BY tool;
+
+-- name: Q107_metrics_tokens
+SELECT operation, model, count(*) AS calls, sum(input_tokens) AS input_tokens,
+       sum(output_tokens) AS output_tokens, sum(thinking_tokens) AS thinking_tokens
+  FROM tool_calls
+ WHERE at > now() - %(days)s * interval '1 day'
+   AND (input_tokens IS NOT NULL OR output_tokens IS NOT NULL OR thinking_tokens IS NOT NULL)
+ GROUP BY operation, model;
+
+-- name: Q108_metrics_recording_since
+SELECT min(at) AS since FROM tool_calls;

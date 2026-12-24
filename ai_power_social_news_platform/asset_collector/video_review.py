@@ -18,6 +18,7 @@ from google.genai import errors, types
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..config import Settings
+from ..telemetry import external_call
 from ..text_summarizer.llm_client import LLMError, billing_hint
 
 PROMPT = """You are logging footage for the editor of a 30-60 second news video.
@@ -77,43 +78,45 @@ class GeminiVideoReviewer:
         self.settings = settings
 
     def review(self, path: Path, mime: str, duration_s: float | None, context: str) -> VideoReview:
-        try:
-            with genai.Client(api_key=self.settings.api_key, http_options=types.HttpOptions(
-                    timeout=300_000, retry_options=types.HttpRetryOptions(attempts=3))) as client:
-                uploaded = client.files.upload(file=str(path), config=types.UploadFileConfig(mime_type=mime))
-                try:
-                    deadline = time.monotonic() + 300
-                    while uploaded.state == types.FileState.PROCESSING:
-                        if time.monotonic() > deadline:
-                            raise LLMError("Gemini took too long to process the video.")
-                        time.sleep(3)
-                        uploaded = client.files.get(name=uploaded.name)
-                    if uploaded.state != types.FileState.ACTIVE:
-                        raise LLMError(f"Gemini could not read the video (state {uploaded.state}).")
-                    response = client.models.generate_content(
-                        model=self.settings.model,
-                        contents=[types.Part.from_uri(file_uri=uploaded.uri, mime_type=uploaded.mime_type or mime),
-                                  PROMPT.format(context=context[:1500] or "(none)")],
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            response_json_schema=_Review.model_json_schema(),
-                            media_resolution=types.MediaResolution.MEDIA_RESOLUTION_LOW,
-                            max_output_tokens=16000,
-                        ))
-                finally:
+        with external_call("Gemini", "watch video") as call:
+            try:
+                with genai.Client(api_key=self.settings.api_key, http_options=types.HttpOptions(
+                        timeout=300_000, retry_options=types.HttpRetryOptions(attempts=3))) as client:
+                    uploaded = client.files.upload(file=str(path), config=types.UploadFileConfig(mime_type=mime))
                     try:
-                        client.files.delete(name=uploaded.name)
-                    except errors.APIError:
-                        pass   # Gemini deletes uploaded files after 48 hours anyway
-        except errors.APIError as exc:
-            raise LLMError(f"Gemini video review failed ({type(exc).__name__}, status={exc.code})"
-                           f"{billing_hint(exc.code)}.") from None
-        if not response.candidates or response.candidates[0].finish_reason != types.FinishReason.STOP:
-            raise LLMError("The video review was not completed.")
-        try:
-            parsed = _Review.model_validate_json(response.text or "")
-        except ValidationError:
-            raise LLMError("The video review did not match the required format.") from None
+                        deadline = time.monotonic() + 300
+                        while uploaded.state == types.FileState.PROCESSING:
+                            if time.monotonic() > deadline:
+                                raise LLMError("Gemini took too long to process the video.")
+                            time.sleep(3)
+                            uploaded = client.files.get(name=uploaded.name)
+                        if uploaded.state != types.FileState.ACTIVE:
+                            raise LLMError(f"Gemini could not read the video (state {uploaded.state}).")
+                        response = client.models.generate_content(
+                            model=self.settings.model,
+                            contents=[types.Part.from_uri(file_uri=uploaded.uri, mime_type=uploaded.mime_type or mime),
+                                      PROMPT.format(context=context[:1500] or "(none)")],
+                            config=types.GenerateContentConfig(
+                                response_mime_type="application/json",
+                                response_json_schema=_Review.model_json_schema(),
+                                media_resolution=types.MediaResolution.MEDIA_RESOLUTION_LOW,
+                                max_output_tokens=16000,
+                            ))
+                        call.used(response, self.settings.model)
+                    finally:
+                        try:
+                            client.files.delete(name=uploaded.name)
+                        except errors.APIError:
+                            pass   # Gemini deletes uploaded files after 48 hours anyway
+            except errors.APIError as exc:
+                raise LLMError(f"Gemini video review failed ({type(exc).__name__}, status={exc.code})"
+                               f"{billing_hint(exc.code)}.") from None
+            if not response.candidates or response.candidates[0].finish_reason != types.FinishReason.STOP:
+                raise LLMError("The video review was not completed.")
+            try:
+                parsed = _Review.model_validate_json(response.text or "")
+            except ValidationError:
+                raise LLMError("The video review did not match the required format.") from None
         usage = response.usage_metadata
         tokens = {"prompt": getattr(usage, "prompt_token_count", None),
                   "output": getattr(usage, "candidates_token_count", None),
