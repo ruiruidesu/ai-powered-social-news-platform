@@ -39,6 +39,10 @@ class PublishUncertain(RuntimeError):
     """Post was clicked but not confirmed; a person must check X before rerunning."""
 
 
+class PostRefused(RuntimeError):
+    """Post was clicked and X's own answer says it created nothing (e.g. a duplicate post)."""
+
+
 class XDriver(Protocol):
     def ensure_logged_in(self) -> None: ...
     def prepare_post(self, text: str, media_path: str | None) -> None: ...
@@ -175,7 +179,12 @@ class XWebPublisher:
         self._save(record)
         driver.submit()
         known = tuple(s.url for s in record.steps() if s.url)
-        url = driver.confirm_url(step.text, known)
+        try:
+            url = driver.confirm_url(step.text, known)
+        except PostRefused:
+            step.status = "pending"  # X said it created nothing, so a later run may try again
+            self._save(record)
+            raise
         if not url or not STATUS_ID.search(url) or url in known:
             raise PublishUncertain(self._uncertain_message(record, step))
         step.status, step.url = "done", url

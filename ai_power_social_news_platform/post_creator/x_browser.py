@@ -13,6 +13,10 @@ verification challenges: when X asks for verification, it pauses and waits
 for the person.
 
 All page selectors are in SELECTORS so an X layout change is fixed in one place.
+
+Which post was just made is read from X's own answer to the click (the CreateTweet /
+CreateNoteTweet request the page sends): it carries the new post's id. Matching text on the
+page is only the fallback for when that answer is not seen.
 """
 
 import re
@@ -21,7 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urljoin
 
-from .publisher import DriverError, LoginRequired
+from .publisher import DriverError, LoginRequired, PostRefused
 
 
 class BrowserNotOpen(RuntimeError):
@@ -51,6 +55,47 @@ SELECTORS = {
 LOGIN_PATHS = ("/login", "/i/flow/login", "/i/flow/signup", "/logout")
 CHALLENGE_PATHS = ("/account/access", "/i/flow/consent", "/account/login_challenge")
 URL_PATTERN = re.compile(r"https?://\S+")
+# The requests X's page sends when Post / Reply is clicked (GraphQL operation names in its URL).
+CREATE_OPERATIONS = ("CreateTweet", "CreateNoteTweet")
+
+
+def _is_create(response) -> bool:
+    request = response.request
+    return request.method == "POST" and any(f"/{op}" in request.url.split("?")[0] for op in CREATE_OPERATIONS)
+
+
+def _find_key(value, key: str):
+    """The first value stored under `key` anywhere in a JSON tree (depth first)."""
+    if isinstance(value, dict):
+        if key in value:
+            return value[key]
+        children = value.values()
+    elif isinstance(value, list):
+        children = value
+    else:
+        return None
+    for child in children:
+        found = _find_key(child, key)
+        if found is not None:
+            return found
+    return None
+
+
+def created_post(payload) -> tuple[str | None, str | None, str | None]:
+    """(post id, author's screen name, X's error) from X's answer to CreateTweet/CreateNoteTweet."""
+    result = _find_key(payload, "tweet_results")
+    result = result.get("result") if isinstance(result, dict) else None
+    if isinstance(result, dict) and isinstance(result.get("tweet"), dict):  # visibility wrapper
+        result = result["tweet"]
+    post_id = result.get("rest_id") if isinstance(result, dict) else None
+    post_id = str(post_id) if post_id and str(post_id).isdigit() else None
+    screen = _find_key(result, "screen_name") if post_id else None
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    error = None
+    if errors and isinstance(errors, list):
+        first = errors[0] if isinstance(errors[0], dict) else {}
+        error = str(first.get("message") or "error")[:200]
+    return post_id, screen if isinstance(screen, str) else None, error
 
 
 def _any(scope, key: str):
@@ -93,6 +138,7 @@ class PlaywrightXDriver:
         self.upload_ms = upload_timeout_s * 1000
         self.confirm_ms = confirm_timeout_s * 1000
         self._button = None
+        self._created: tuple[str | None, str | None, str | None] | None = None
 
     # ----- lifecycle -----------------------------------------------------------
     def __enter__(self) -> "PlaywrightXDriver":
@@ -162,10 +208,33 @@ class PlaywrightXDriver:
         if self._button is None:
             raise RuntimeError("Nothing prepared to submit.")
         button, self._button = self._button, None
-        button.click()
+        self._created = None
+        clicked = False
+        try:
+            with self.page.expect_response(_is_create, timeout=self.confirm_ms) as answer:
+                button.click()
+                clicked = True
+            self._created = created_post(answer.value.json())
+        except Exception:
+            if not clicked:   # the click itself failed: nothing was posted
+                raise
+            # clicked, but X's answer was not seen or not readable: confirm_url falls back to the page
 
     def confirm_url(self, text: str, known_urls: tuple[str, ...] = ()) -> str | None:
-        """Toast link first; else the reloaded current page (replies); else the profile."""
+        """X's answer to the click first; else the toast link; else the reloaded current page
+        (replies); else the profile."""
+        post_id, screen, error = self._created or (None, None, None)
+        if post_id:
+            if not screen:
+                try:
+                    screen = (self.page.locator(SELECTORS["profile_link"]).first.get_attribute("href") or "").strip("/")
+                except Exception:
+                    screen = ""
+            url = f"{self.base_url}/{screen or 'i'}/status/{post_id}"
+            if url not in known_urls:
+                return url
+        elif error:
+            raise PostRefused(f"X did not create the post: {error}")
         try:
             link = self.page.wait_for_selector(SELECTORS["toast_link"], timeout=self.confirm_ms)
             href = link.get_attribute("href") if link else None

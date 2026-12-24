@@ -20,6 +20,9 @@ class FakeXState:
     broken_compose_loads: int = 0     # next N compose pages load without the dialog
     lost_confirmation: bool = False   # no toast, and new posts hidden from the profile
     hide_toast: bool = False          # no toast, but new posts still appear on the profile
+    create_response: bool = True      # the click goes to /i/api/graphql/.../CreateTweet like X's page;
+                                      # False: some other endpoint, so the driver must use the page
+    refuse: str | None = None         # X answers with this error and creates nothing
 
     def add(self, text: str, media: str | None, reply_to: str | None) -> dict:
         post = {"id": str(1000 + len(self.posts)), "text": text, "media": media, "reply_to": reply_to}
@@ -46,13 +49,15 @@ function setup(scope, buttonId, replyTo) {
   });
   button.addEventListener('click', async () => {
     if (button.getAttribute('aria-disabled') === 'true') return;
-    const response = await fetch('/api/post', {method: 'POST',
+    const response = await fetch(CREATE_URL, {method: 'POST',
       body: JSON.stringify({text: box.innerText, media, reply_to: replyTo})});
     const data = await response.json();
     box.innerText = ''; update();
-    if (data.toast) {
+    const result = ((((data.data || {}).create_tweet || {}).tweet_results || {}).result || {});
+    const id = result.rest_id || data.id;
+    if (id && data.toast) {
       const toast = document.createElement('div'); toast.setAttribute('data-testid', 'toast');
-      toast.innerHTML = 'Your post was sent. <a href="/USER/status/' + data.id + '">View</a>';
+      toast.innerHTML = 'Your post was sent. <a href="/USER/status/' + id + '">View</a>';
       document.body.appendChild(toast);
     }
   });
@@ -61,8 +66,13 @@ function setup(scope, buttonId, replyTo) {
 """.replace("USER", USER)
 
 
-def page(body: str) -> bytes:
-    return f"<!doctype html><html><head>{COMPOSER_JS}</head><body>{NAV}{body}</body></html>".encode()
+CREATE_PATH = "/i/api/graphql/fakeQueryId/CreateTweet"
+
+
+def page(body: str, state: "FakeXState | None" = None) -> bytes:
+    endpoint = CREATE_PATH if state is None or state.create_response else "/api/post"
+    head = f"<script>const CREATE_URL = {json.dumps(endpoint)};</script>{COMPOSER_JS}"
+    return f"<!doctype html><html><head>{head}</head><body>{NAV}{body}</body></html>".encode()
 
 
 def article(post: dict) -> str:
@@ -97,20 +107,20 @@ def make_handler(state: FakeXState):
                 state.challenge_once = False
                 return self.redirect("/account/access")
             if path == "/home":
-                return self.send(page("<main>Home timeline</main>"))
+                return self.send(page("<main>Home timeline</main>", state))
             if path == "/compose/post":
                 if state.broken_compose_loads > 0:
                     state.broken_compose_loads -= 1
-                    return self.send(page("<main>Something went wrong</main>"))
+                    return self.send(page("<main>Something went wrong</main>", state))
                 return self.send(page(
                     '<main>Home</main><div role="dialog" id="d">'
                     '<div contenteditable="true" data-testid="tweetTextarea_0"></div>'
                     '<input type="file" data-testid="fileInput">'
                     '<div role="button" data-testid="tweetButton" aria-disabled="true">Post</div></div>'
-                    '<script>setup(document.getElementById("d"), "tweetButton", null)</script>'))
+                    '<script>setup(document.getElementById("d"), "tweetButton", null)</script>', state))
             if path == f"/{USER}":
                 visible = [p for p in state.posts if not p["reply_to"] and not p.get("hidden")]
-                return self.send(page("".join(article(p) for p in reversed(visible))))
+                return self.send(page("".join(article(p) for p in reversed(visible)), state))
             if path.startswith(f"/{USER}/status/"):
                 post_id = path.rsplit("/", 1)[-1]
                 post = next((p for p in state.posts if p["id"] == post_id), None)
@@ -120,15 +130,24 @@ def make_handler(state: FakeXState):
                 return self.send(page(
                     article(post) + replies + '<div id="r"><div contenteditable="true" data-testid="tweetTextarea_0"></div>'
                     '<div role="button" data-testid="tweetButtonInline" aria-disabled="true">Reply</div></div>'
-                    f'<script>setup(document.getElementById("r"), "tweetButtonInline", "{post_id}")</script>'))
+                    f'<script>setup(document.getElementById("r"), "tweetButtonInline", "{post_id}")</script>', state))
             return self.send(b"not found", 404)
 
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            toast = not (state.lost_confirmation or state.hide_toast)
+            if state.refuse:   # X's shape for a refused post: errors, no data, nothing created
+                body = {"errors": [{"message": state.refuse, "code": 187}]}
+                return self.send(json.dumps(body).encode(), content_type="application/json")
             post = state.add(data["text"], data.get("media"), data.get("reply_to"))
             post["hidden"] = state.lost_confirmation
-            body = json.dumps({"id": post["id"], "toast": not (state.lost_confirmation or state.hide_toast)}).encode()
-            return self.send(body, content_type="application/json")
+            if self.path.split("?")[0] == CREATE_PATH:   # shaped like X's GraphQL answer
+                user = {"result": {"core": {"screen_name": USER}}}
+                result = {"rest_id": post["id"], "core": {"user_results": user}, "legacy": {"full_text": data["text"]}}
+                body = {"data": {"create_tweet": {"tweet_results": {"result": result}}}, "toast": toast}
+            else:
+                body = {"id": post["id"], "toast": toast}
+            return self.send(json.dumps(body).encode(), content_type="application/json")
 
     return Handler
 

@@ -13,7 +13,8 @@ from ai_power_social_news_platform.contracts import HumanApproval, PublicationDr
 from ai_power_social_news_platform.post_creator import (
     DriverError, LoginRequired, PostCreator, PublishUncertain, XWebPublisher,
 )
-from ai_power_social_news_platform.post_creator.publisher import reply_texts, x_weighted_length
+from ai_power_social_news_platform.post_creator.publisher import PostRefused, reply_texts, x_weighted_length
+from ai_power_social_news_platform.post_creator.x_browser import created_post
 
 TEXT = "Breaking: Seattle police respond near a food festival. Here is what early videos show."
 
@@ -187,6 +188,19 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(x_weighted_length("新闻"), 4)
         self.assertEqual(len(reply_texts(draft(), max_replies=2)), 2)
 
+    def test_reads_x_answer_to_create(self):
+        user = {"result": {"core": {"screen_name": "someone"}}}
+        made = {"data": {"create_tweet": {"tweet_results": {"result": {
+            "rest_id": "2133003667754410173", "core": {"user_results": user}}}}}}
+        self.assertEqual(created_post(made), ("2133003667754410173", "someone", None))
+        wrapped = {"data": {"notetweet_create": {"tweet_results": {"result": {
+            "__typename": "TweetWithVisibilityResults", "tweet": {"rest_id": "42"}}}}}}
+        self.assertEqual(created_post(wrapped), ("42", None, None))
+        refused = {"errors": [{"message": "Status is a duplicate.", "code": 187}]}
+        self.assertEqual(created_post(refused), (None, None, "Status is a duplicate."))
+        self.assertEqual(created_post({"data": {}}), (None, None, None))
+        self.assertEqual(created_post("not json"), (None, None, None))
+
 
 def browser_available() -> bool:
     try:
@@ -236,7 +250,27 @@ class BrowserFlowTests(unittest.TestCase):
         self.publisher.publish(draft())
         self.assertEqual([p["text"] for p in self.site.state.posts].count(TEXT), 1)
 
+    def test_post_ids_come_from_x_answer_even_without_toast_or_profile(self):
+        self.site.state.lost_confirmation = True   # no toast, nothing on the profile; X's answer still says
+        result = self.publisher.publish(draft())
+        posts = self.site.state.posts
+        self.assertEqual(len(posts), 4)
+        self.assertEqual(result.post_id, posts[0]["id"])
+        self.assertEqual(result.source_reply_ids, tuple(p["id"] for p in posts[1:]))
+        self.assertIn("/demo_user/status/", result.post_url)
+
+    def test_refused_post_is_reported_and_can_be_tried_again(self):
+        self.site.state.refuse = "Status is a duplicate."
+        with self.assertRaises(PostRefused) as refused:
+            self.publisher.publish(draft())
+        self.assertIn("duplicate", str(refused.exception))
+        self.assertEqual(self.site.state.posts, [])
+        self.site.state.refuse = None              # X said it created nothing, so trying again is safe
+        self.publisher.publish(draft())
+        self.assertEqual([p["text"] for p in self.site.state.posts].count(TEXT), 1)
+
     def test_profile_fallback_when_toast_missing(self):
+        self.site.state.create_response = False   # X's answer not seen: the page is the fallback
         self.site.state.hide_toast = True
         result = self.publisher.publish(draft(text="Main post found on the profile https://example.test/x"))
         posts = self.site.state.posts
@@ -245,6 +279,7 @@ class BrowserFlowTests(unittest.TestCase):
         self.assertEqual(result.source_reply_ids, tuple(p["id"] for p in posts[1:]))  # each reply matched correctly
 
     def test_fallback_tells_apart_links_that_look_the_same(self):
+        self.site.state.create_response = False
         self.site.state.hide_toast = True
         same_start = PublicationDraft(TEXT, None, original_source_links=(
             "https://news.example.test/2026/12/08/story-part-one",
@@ -255,6 +290,7 @@ class BrowserFlowTests(unittest.TestCase):
         self.assertEqual(result.source_reply_ids, tuple(p["id"] for p in replies))
 
     def test_lost_confirmation_posts_exactly_once(self):
+        self.site.state.create_response = False
         self.site.state.lost_confirmation = True
         with self.assertRaises(PublishUncertain):
             self.publisher.publish(draft())
