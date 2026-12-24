@@ -104,6 +104,44 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(m["tokens"], [{"operation": "write", "model": "g", "calls": 2, "input_tokens": 200,
                                         "output_tokens": 20, "thinking_tokens": None}])
 
+    def test_a_failed_story_explains_itself(self) -> None:
+        from ai_power_social_news_platform.db.metrics import story_runs
+        from ai_power_social_news_platform.db.reviewer import ReviewerStore
+
+        self.sql("INSERT INTO stories (topic_key, title, origin, status) VALUES ('a', 'A', 'manual', 'failed')")
+        self.sql("""INSERT INTO stage_runs (story_id, stage, attempt, status, started_at, finished_at, error) VALUES
+            (1, 'collect', 1, 'succeeded', now() - interval '3 days', now() - interval '3 days', NULL),      -- before recording
+            (1, 'verify', 1, 'failed',    now() - interval '50 min', now() - interval '48 min', 'ReadTimeout: slow'),
+            (1, 'verify', 2, 'succeeded', now() - interval '40 min', now() - interval '39 min', NULL),
+            (1, 'write',  3, 'failed',    now() - interval '20 min', now() - interval '19 min', 'first'),
+            (1, 'write',  4, 'failed',    now() - interval '10 min', now() - interval '9 min', 'the real reason'),
+            (1, 'write',  5, 'dead',      NULL, now(), 'gave up after 4 attempts')""")
+        self.sql("""INSERT INTO tool_calls (run_id, tool, operation, error, timed_out, duration_ms, input_tokens, output_tokens, at) VALUES
+            (2, 'Gemini', 'verify', 'ReadTimeout: slow', true, 120000, NULL, NULL, now() - interval '48 min'),
+            (3, 'Gemini', 'verify', NULL, false, 60000, 900, 100, now() - interval '39 min'),
+            (5, 'Gemini', 'write', 'LLMError: bad', false, 50000, 200, 50, now() - interval '9 min')""")
+        r = story_runs(self.api, 1)
+        self.assertEqual([(j["stage"], j["outcome"], j["retried"], len(j["attempts"])) for j in r["jobs"]],
+                         [("collect", "succeeded", False, 1), ("verify", "succeeded", True, 2), ("write", "gave_up", True, 2)])
+        self.assertEqual(r["failure"], {"stage": "write", "attempt": 4, "error": "the real reason", "gave_up": True})
+        self.assertEqual(r["tokens"], [{"operation": "verify", "tokens": 1000, "calls": 2},
+                                       {"operation": "write", "tokens": 250, "calls": 1}])
+        first, second = r["jobs"][1]["attempts"]
+        self.assertTrue(first["calls"][0]["timed_out"])
+        self.assertIsNone(first["tokens"])                              # none reported is not zero
+        self.assertAlmostEqual(second["duration_s"], 60, delta=1)
+        self.assertFalse(r["jobs"][0]["attempts"][0]["calls_recorded"])
+        self.assertEqual(ReviewerStore(self.api, "Rui").board()[0]["error"], "the real reason")   # not "gave up"
+        tool = self.metrics()["tools"][0]
+        self.assertEqual((tool["timeouts"], tool["last_failed_story"]), (1, 1))
+
+        self.sql("""INSERT INTO stage_runs (story_id, stage, attempt, status, started_at, finished_at)
+            VALUES (1, 'write', 1, 'succeeded', now(), now())""")       # the person ran it again and it worked
+        r = story_runs(self.api, 1)
+        self.assertIsNone(r["failure"])
+        self.assertEqual([(j["outcome"], j["succeeded_later"]) for j in r["jobs"]][-2:],
+                         [("gave_up", True), ("succeeded", False)])
+
     def test_route(self) -> None:
         from fastapi.testclient import TestClient
 
@@ -113,6 +151,7 @@ class MetricsTests(unittest.TestCase):
         with TestClient(create_app(ReviewerStore(self.api, "Rui"))) as client:
             self.assertEqual(client.get("/api/metrics?days=7").json()["days"], 7)
             self.assertEqual(client.get("/api/metrics?days=0").status_code, 422)
+            self.assertEqual(client.get("/api/stories/99/runs").status_code, 404)
 
 
 if __name__ == "__main__":

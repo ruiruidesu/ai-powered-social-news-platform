@@ -20,7 +20,7 @@ from ..asset_collector import UPLOAD_TYPES, FileStore, edge_capture
 from ..asset_collector.gather import png_size
 from ..db import Conflict, Database, NotFound
 from pathlib import Path as _Path
-from ..db.metrics import metrics
+from ..db.metrics import metrics, story_runs
 from ..db.reviewer import IGNORE_REASONS, SELECT_REASONS, SKIP_REASONS, ReviewerStore
 from .auth import COOKIE, SESSION_SECONDS, AuthConfig, Throttle, check_password, session_valid, sign_session
 
@@ -283,6 +283,10 @@ def create_app(store: ReviewerStore | None = None, *, database_url: str | None =
             raise NotFound(f"The file of asset {asset_id} is missing on disk.")
         return FileResponse(path, media_type=row["mime"], content_disposition_type="inline",
                             filename=path.name, headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.get("/api/stories/{story_id}/runs")
+    def runs(story_id: int):
+        return story_runs(s().db, story_id)
 
     @app.get("/api/stories/{story_id}/studio")
     def studio(story_id: int):

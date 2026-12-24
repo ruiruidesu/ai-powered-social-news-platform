@@ -21,7 +21,7 @@ Most people now get news from social media, and viral posts spread before anyone
 - **Script writing:** one Gemini call writes the voiceover, the X post and a shot-by-shot edit script that uses only the assets the editor picked. Video shots name the exact seconds to use.
 - **Video:** fills the Dreamina AI video form in the editor's browser. The editor clicks Generate. Scripts over 30 seconds are made in parts and joined with ffmpeg.
 - **Publishing:** after final review, posts the video to X and replies with the sources. It only posts the exact version that was approved.
-- **Monitoring:** one page shows how long each agent takes, how often it fails or retries, what is queued, Gemini tokens, and whether outside tools (Gemini, X, web pages, Dreamina) are answering.
+- **Monitoring:** one page shows how long each agent takes, how often it fails or retries, what is queued, Gemini tokens, and whether outside tools (Gemini, X, web pages, Dreamina) are answering. Each story also has a run history: which step failed, which call timed out, where the tokens went, and whether a retry fixed it.
 
 | Claims checked on the web | Edit script built from picked assets | Final review |
 |---|---|---|

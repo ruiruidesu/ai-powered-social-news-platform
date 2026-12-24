@@ -7,6 +7,7 @@ import { api, type Post, type Protagonists, type Selection, type Story } from "@
 import { STATUS_LABELS, ago, clock, compact, label, statusTone } from "@/lib/format";
 import { DEMO } from "@/lib/demo";
 import { usePoll } from "@/lib/usePoll";
+import { RunHistory } from "./RunHistory";
 import { STAGE_STATUSES, StagePanel } from "./StagePanel";
 
 const SELECT_REASONS = ["on_scene", "local_outlet", "official_source", "eyewitness", "other"];
@@ -116,9 +117,10 @@ export default function PickPostsPage() {
         <div className="banner info" role="status">Collecting posts from X… this page updates by itself. If it stays here, check that the collector is running.</div>
       )}
       {story.status === "failed" && story.picked === 0 && (
-        <div className="banner" role="alert">This story failed. Open the Pipeline page to see the error.</div>
+        <div className="banner" role="alert">This story failed. The run history below shows where and why.</div>
       )}
       {STAGE_STATUSES.includes(story.status) && story.picked > 0 && <StagePanel story={story} onChanged={reload} />}
+      {!DEMO && <RunHistory id={id} failed={story.status === "failed"} />}
       {!editable && !["collecting", "failed"].includes(story.status) && (
         <div className="banner info" role="status">Picks are locked: this story is now “{STATUS_LABELS[story.status]}”.</div>
       )}

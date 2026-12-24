@@ -167,5 +167,13 @@ a.job:hover { border-color: var(--ink); color: inherit; }
 .table.fit th, .table.fit td { padding: 14px 12px; }
 .table.fit th:first-child { padding-left: 18px; }
 .table .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.table .err { overflow-wrap: anywhere; font-size: 13px; color: var(--muted); }
+.err { overflow-wrap: anywhere; font-size: 13px; color: var(--muted); }
 .bar { height: 8px; min-width: 2px; margin-top: 6px; border-radius: 0 4px 4px 0; background: var(--info); }
+.answers { display: grid; grid-template-columns: minmax(110px, 170px) 1fr; gap: 10px 16px; margin: 0; padding: 14px 16px; border-radius: 12px; background: var(--bg); font-size: 14px; line-height: 1.5; }
+.answers dt { font-weight: 600; }
+.answers dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.answers ul { margin: 0; padding: 0; list-style: none; }
+.runs { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.runs > li { padding: 14px 0; border-top: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 8px; }
+.attempt { font-size: 14px; line-height: 1.5; padding-left: 14px; border-left: 2px solid var(--line); }
+.calls { margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }

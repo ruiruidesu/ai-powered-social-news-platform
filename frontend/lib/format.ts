@@ -46,6 +46,24 @@ export function percent(rate: number | null | undefined): string {
   return `${p > 0 && p < 10 ? p.toFixed(1) : Math.round(p)}%`;
 }
 
+const AGENTS: Record<string, string> = {
+  trends: "Trends pull",
+  collect: "News Collector",
+  expand: "News Collector: people search",
+  verify: "Evidence Provider",
+  assets: "Asset Collector",
+  write: "Text Summarizer",
+  render: "Video (Dreamina)",
+  publish: "Post Creator",
+  compliance: "Compliance check",
+};
+
+/** A job's stage as the agent that does it. */
+export const agentName = (stage: string) => AGENTS[stage] ?? stage;
+
+/** What a Gemini call was for (tool_calls.operation). */
+export const TOKEN_USES: Record<string, string> = { verify: "Verifying claims", write: "Writing", "watch video": "Watching picked videos" };
+
 export function today(): string {
   return new Date()
     .toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })

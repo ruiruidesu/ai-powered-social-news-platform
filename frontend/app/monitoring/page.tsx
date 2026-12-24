@@ -4,23 +4,10 @@ import Link from "next/link";
 import { useState } from "react";
 import { api, type Metrics, type QueueRow, type StageMetrics } from "@/lib/api";
 import { DEMO } from "@/lib/demo";
-import { ago, compact, duration, percent, waited } from "@/lib/format";
+import { TOKEN_USES, agentName as agent, ago, compact, duration, percent, waited } from "@/lib/format";
 import { usePoll } from "@/lib/usePoll";
 
 const WINDOWS = [{ days: 1, label: "24 hours" }, { days: 7, label: "7 days" }, { days: 30, label: "30 days" }];
-
-const AGENTS: Record<string, string> = {
-  trends: "Trends pull",
-  collect: "News Collector",
-  expand: "News Collector: people search",
-  verify: "Evidence Provider",
-  assets: "Asset Collector",
-  write: "Text Summarizer",
-  render: "Video (Dreamina)",
-  publish: "Post Creator",
-  compliance: "Compliance check",
-};
-const agent = (stage: string) => AGENTS[stage] ?? stage;
 
 const LATE_MS = 2 * 60_000; // workers look for jobs every 10 s; older than this, something is holding them up
 
@@ -91,7 +78,7 @@ function Report({ m }: { m: Metrics }) {
           <div className="table-wrap"><table className="table fit">
             <thead><tr>
               <th scope="col">Tool</th><th scope="col">Calls</th><th scope="col">Failed</th>
-              <th scope="col">Failure rate</th><th scope="col" style={{ width: "45%" }}>Last failure</th>
+              <th scope="col">Failure rate</th><th scope="col">Timed out</th><th scope="col" style={{ width: "40%" }}>Last failure</th>
             </tr></thead>
             <tbody>{m.tools.map((t) => (
               <tr key={t.tool}>
@@ -99,7 +86,8 @@ function Report({ m }: { m: Metrics }) {
                 <td className="num">{t.calls}</td>
                 <td className="num">{t.failures}</td>
                 <td className="num">{percent(t.failure_rate)}</td>
-                <td><LastError text={t.last_error} at={t.last_failed_at} /></td>
+                <td className="num">{t.timeouts}</td>
+                <td><LastError text={t.last_error} at={t.last_failed_at} story={t.last_failed_story} /></td>
               </tr>
             ))}</tbody>
           </table></div>
@@ -156,7 +144,6 @@ function Report({ m }: { m: Metrics }) {
   );
 }
 
-const TOKEN_USES: Record<string, string> = { verify: "Verifying claims", write: "Writing", "watch video": "Watching picked videos" };
 const count = (n: number | null) => (n === null ? "—" : n.toLocaleString("en-US"));
 const isLate = (q: QueueRow) => q.ready_since !== null && Date.now() - new Date(q.ready_since).getTime() > LATE_MS;
 
@@ -185,7 +172,7 @@ function Agents({ stages, queue }: { stages: StageMetrics[]; queue: QueueRow[] }
                 <td className="num">{percent(s.failed_rate)}<div className="small">{s.failed_attempts} of {s.attempts}</div></td>
                 <td className="num">{percent(s.retry_rate)}<div className="small">{s.jobs_retried} of {s.jobs}</div></td>
                 <td><Queue q={queued.get(s.stage)} /></td>
-                <td><LastError text={s.last_error} at={s.last_failed_at} /></td>
+                <td><LastError text={s.last_error} at={s.last_failed_at} story={s.last_failed_story} /></td>
               </tr>
             ))}
             {idle.map((q) => (
@@ -210,9 +197,10 @@ function Queue({ q }: { q?: QueueRow }) {
   );
 }
 
-function LastError({ text, at }: { text: string | null; at: string | null }) {
+function LastError({ text, at, story }: { text: string | null; at: string | null; story: number | null }) {
   if (!text) return <span className="small">None</span>;
-  return <div className="err">{text.length > 160 ? `${text.slice(0, 157)}…` : text}<div className="small">{ago(at)}</div></div>;
+  return <div className="err">{text.length > 160 ? `${text.slice(0, 157)}…` : text}<div className="small">{ago(at)}
+    {story !== null && <> · <Link href={`/stories/${story}#runs`}>See what happened</Link></>}</div></div>;
 }
 
 function Stat({ label, value, note, bad }: { label: string; value: string; note: string; bad?: boolean }) {

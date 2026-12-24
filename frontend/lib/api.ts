@@ -134,6 +134,50 @@ export interface StageMetrics {
   x_usd: number;
   last_error: string | null;
   last_failed_at: string | null;
+  last_failed_story: number | null;
+}
+
+export interface RunCall {
+  tool: string;
+  operation: string;
+  error: string | null;       // null: it worked
+  timed_out: boolean | null;  // null: recorded before timeouts were
+  duration_ms: number | null;
+  model: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  thinking_tokens: number | null;
+  at: string;
+}
+
+export interface RunAttempt {
+  id: number;
+  attempt: number;
+  status: "queued" | "running" | "succeeded" | "failed";
+  run_after: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_s: number | null;
+  waited_s: number | null;    // render: part of it spent waiting for the Generate click
+  error: string | null;
+  tokens: number | null;
+  calls: RunCall[];
+  calls_recorded: boolean;
+}
+
+export interface RunJob {
+  stage: string;
+  outcome: "queued" | "running" | "succeeded" | "failed" | "gave_up";
+  retried: boolean;
+  succeeded_later: boolean;   // gave up, but the same step worked when it was run again
+  attempts: RunAttempt[];
+}
+
+export interface StoryRuns {
+  jobs: RunJob[];
+  failure: { stage: string; attempt: number; error: string | null; gave_up: boolean } | null;  // unresolved now
+  tokens: { operation: string; tokens: number; calls: number }[];  // most first
+  recording_since: string | null;
 }
 
 export interface QueueRow { stage: string; ready: number; later: number; running: number; ready_since: string | null }
@@ -142,9 +186,11 @@ export interface ToolMetrics {
   tool: string;
   calls: number;
   failures: number;
+  timeouts: number;
   failure_rate: number | null;
   last_error: string | null;
   last_failed_at: string | null;
+  last_failed_story: number | null;
 }
 
 export interface TokenMetrics {
@@ -465,6 +511,7 @@ export const api = {
   abandon: (id: number, note: string) => post<void>(`/api/stories/${id}/abandon`, { note: note || null }),
   board: () => request<BoardRow[]>("/api/board"),
   published: () => request<PublishedRow[]>("/api/published"),
+  runs: (id: number) => request<StoryRuns>(`/api/stories/${id}/runs`),
   metrics: (days: number) => request<Metrics>(`/api/metrics?days=${days}`),
   protagonists: (id: number) => request<Protagonists>(`/api/stories/${id}/protagonists`),
   searchProtagonist: (id: number, handle: string) => post<{ queued: boolean }>(`/api/stories/${id}/protagonists`, { handle }),

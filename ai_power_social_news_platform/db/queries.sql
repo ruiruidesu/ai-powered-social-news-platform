@@ -198,7 +198,11 @@ SELECT sp.x_post_id, sp.rank, sp.engagement, sp.score, sp.flags, sp.source, sp.s
 
 -- name: Q23_board
 -- Frontend pipeline board: every open story, its status, and its live job.
-SELECT s.id, s.title, s.status, s.updated_at, r.stage, r.status AS run_status, r.attempt, r.error
+-- A job that gave up ends in a `dead` row that only says so; what went wrong is on the attempt before it.
+SELECT s.id, s.title, s.status, s.updated_at, r.stage, r.status AS run_status, r.attempt,
+       CASE WHEN r.status = 'dead' THEN coalesce((SELECT f.error FROM stage_runs f
+              WHERE f.story_id = s.id AND f.stage = r.stage AND f.status = 'failed' ORDER BY f.id DESC LIMIT 1), r.error)
+            ELSE r.error END AS error
   FROM stories s
   LEFT JOIN LATERAL (SELECT stage, status, attempt, error FROM stage_runs
                       WHERE story_id = s.id ORDER BY id DESC LIMIT 1) r ON true
@@ -747,8 +751,10 @@ UPDATE desk_settings SET trends_paused = %(paused)s, updated_by = %(by)s, update
 RETURNING trends_paused;
 
 -- name: Q101_insert_tool_call
-INSERT INTO tool_calls (run_id, tool, operation, error, model, input_tokens, output_tokens, thinking_tokens)
-VALUES (%(run_id)s, %(tool)s, %(operation)s, %(error)s, %(model)s, %(input_tokens)s, %(output_tokens)s, %(thinking_tokens)s);
+INSERT INTO tool_calls (run_id, tool, operation, error, model, input_tokens, output_tokens, thinking_tokens,
+                        duration_ms, timed_out)
+VALUES (%(run_id)s, %(tool)s, %(operation)s, %(error)s, %(model)s, %(input_tokens)s, %(output_tokens)s,
+        %(thinking_tokens)s, %(duration_ms)s, %(timed_out)s);
 
 -- name: Q102_metrics_stages
 -- Monitoring, per stage. An attempt is one execution (succeeded or failed); a job is a chain of attempts
@@ -758,7 +764,7 @@ VALUES (%(run_id)s, %(tool)s, %(operation)s, %(error)s, %(model)s, %(input_token
 -- time leaves out its wait for the person's Generate click (`waited_s`); older renders did not record
 -- that wait, so they have no duration here rather than a misleading one.
 WITH runs AS (
-  SELECT stage, status, attempt, error, finished_at, cost_usd,
+  SELECT stage, status, attempt, error, finished_at, cost_usd, story_id,
          CASE WHEN status <> 'succeeded' OR started_at IS NULL THEN NULL
               WHEN stage IN ('verify', 'write') AND model IS NULL THEN NULL
               WHEN stage = 'render' AND (progress->>'phase' IS DISTINCT FROM 'done' OR NOT progress ? 'waited_s') THEN NULL
@@ -778,6 +784,7 @@ SELECT stage::text AS stage,
        max(secs) AS slowest_s,
        coalesce(sum(cost_usd), 0)::float AS x_usd,
        (array_agg(error ORDER BY finished_at DESC) FILTER (WHERE status = 'failed'))[1] AS last_error,
+       (array_agg(story_id ORDER BY finished_at DESC) FILTER (WHERE status = 'failed'))[1] AS last_failed_story,
        max(finished_at) FILTER (WHERE status = 'failed') AS last_failed_at
   FROM runs GROUP BY stage;
 
@@ -820,10 +827,12 @@ SELECT s.id, s.title, pub.published_at,
  GROUP BY s.id, s.title, pub.published_at ORDER BY pub.published_at DESC;
 
 -- name: Q106_metrics_tools
-SELECT tool, count(*) AS calls, count(error) AS failures,
-       (array_agg(error ORDER BY id DESC) FILTER (WHERE error IS NOT NULL))[1] AS last_error,
-       max(at) FILTER (WHERE error IS NOT NULL) AS last_failed_at
-  FROM tool_calls WHERE at > now() - %(days)s * interval '1 day' GROUP BY tool;
+SELECT c.tool, count(*) AS calls, count(c.error) AS failures, count(*) FILTER (WHERE c.timed_out) AS timeouts,
+       (array_agg(c.error ORDER BY c.id DESC) FILTER (WHERE c.error IS NOT NULL))[1] AS last_error,
+       (array_agg(r.story_id ORDER BY c.id DESC) FILTER (WHERE c.error IS NOT NULL))[1] AS last_failed_story,
+       max(c.at) FILTER (WHERE c.error IS NOT NULL) AS last_failed_at
+  FROM tool_calls c JOIN stage_runs r ON r.id = c.run_id
+ WHERE c.at > now() - %(days)s * interval '1 day' GROUP BY c.tool;
 
 -- name: Q107_metrics_tokens
 SELECT operation, model, count(*) AS calls, sum(input_tokens) AS input_tokens,
@@ -835,3 +844,16 @@ SELECT operation, model, count(*) AS calls, sum(input_tokens) AS input_tokens,
 
 -- name: Q108_metrics_recording_since
 SELECT min(at) AS since FROM tool_calls;
+
+-- name: Q109_story_runs
+-- A story's run history: every attempt of every job, oldest first.
+SELECT id, stage::text AS stage, attempt, status::text AS status, run_after, started_at, finished_at, error,
+       (progress->>'waited_s')::float AS waited_s
+  FROM stage_runs WHERE story_id = %(story_id)s ORDER BY id;
+
+-- name: Q110_story_calls
+-- The external calls those attempts made.
+SELECT c.run_id, c.tool, c.operation, c.error, c.timed_out, c.duration_ms, c.model,
+       c.input_tokens, c.output_tokens, c.thinking_tokens, c.at
+  FROM tool_calls c JOIN stage_runs r ON r.id = c.run_id
+ WHERE r.story_id = %(story_id)s ORDER BY c.id;

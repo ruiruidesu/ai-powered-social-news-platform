@@ -60,7 +60,7 @@ function Job({ row: r }: { row: BoardRow }) {
       {r.stage && (
         <div className="small">
           {r.stage} · {RUN_LABELS[r.run_status ?? ""] ?? r.run_status}
-          {r.attempt && r.attempt > 1 ? ` · attempt ${r.attempt}` : ""}
+          {r.attempt && r.attempt > 1 && r.run_status !== "dead" ? ` · attempt ${r.attempt}` : ""}
         </div>
       )}
       {failed && <div className="small" style={{ color: "var(--bad)" }}>Failed 4 attempts, stopped{r.error ? `: ${r.error}` : ""}</div>}

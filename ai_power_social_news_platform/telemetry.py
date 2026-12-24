@@ -8,12 +8,15 @@ fails the job.
 """
 
 import logging
+import re
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
 log = logging.getLogger("newsdesk.telemetry")
+TIMEOUT_TEXT = re.compile(r"timeout|timed out|took too long|\b(?:HTTP |status=)(?:408|504)\b", re.I)
 _sink: ContextVar[Callable[[dict[str, Any]], None] | None] = ContextVar("tool_call_sink", default=None)
 
 
@@ -23,6 +26,7 @@ class ExternalCall:
     def __init__(self) -> None:
         self.error: str | None = None
         self.model: str | None = None
+        self.started = time.monotonic()
         self.tokens: dict[str, int | None] = {"input": None, "output": None, "thinking": None}
 
     def used(self, response: Any, model: str) -> None:
@@ -48,19 +52,31 @@ def external_call(tool: str, operation: str, *, ignore: tuple[type[BaseException
         raise
     except Exception as exc:
         call.error = f"{type(exc).__name__}: {exc}"
-        _record(tool, operation, call)
+        _record(tool, operation, call, exc)
         raise
     _record(tool, operation, call)
 
 
-def _record(tool: str, operation: str, call: ExternalCall) -> None:
+def _timed_out(error: str | None, exc: BaseException | None) -> bool:
+    """Our clients raise their own errors, whose text may not say "timeout"; the original is still in the chain."""
+    seen = 0
+    while exc is not None and seen < 10:
+        reason = getattr(exc, "reason", None)   # urllib keeps the socket's timeout here
+        if any(isinstance(e, TimeoutError) or "Timeout" in type(e).__name__ for e in (exc, reason)):
+            return True
+        exc, seen = exc.__cause__ or exc.__context__, seen + 1
+    return error is not None and TIMEOUT_TEXT.search(error) is not None
+
+
+def _record(tool: str, operation: str, call: ExternalCall, exc: BaseException | None = None) -> None:
     sink = _sink.get()
     if sink is None:
         return
     try:
         sink({"tool": tool, "operation": operation, "error": call.error[:300] if call.error else None,
               "model": call.model, "input_tokens": call.tokens["input"], "output_tokens": call.tokens["output"],
-              "thinking_tokens": call.tokens["thinking"]})
+              "thinking_tokens": call.tokens["thinking"], "timed_out": _timed_out(call.error, exc),
+              "duration_ms": round((time.monotonic() - call.started) * 1000)})
     except Exception as exc:   # e.g. the database is not migrated yet
         log.warning("could not record a %s call: %s", tool, exc)
 

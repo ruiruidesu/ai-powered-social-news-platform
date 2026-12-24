@@ -32,6 +32,29 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual([(r["run_id"], r["error"]) for r in db.rows], [(7, None), (7, "ValueError: HTTP 429")])
         self.assertIsNone(db.rows[0]["input_tokens"])   # not reported is not zero
 
+    def test_timeouts_are_told_apart_from_other_failures(self) -> None:
+        from urllib.error import URLError
+
+        class ClientError(RuntimeError):
+            """What our own clients raise: the text does not say what went wrong underneath."""
+
+        def fail(exc):
+            try:
+                raise exc
+            except Exception:
+                raise ClientError("network error") from None
+
+        db = FakeDb()
+        with recording(db, 1):
+            for exc in (httpx.ReadTimeout("slow"), URLError(TimeoutError()), URLError(ConnectionRefusedError())):
+                with self.assertRaises(ClientError), external_call("X API", "search"):
+                    fail(exc)
+            for error in ("download failed: ReadTimeout: x", "HTTP 504", "HTTP 403"):   # reported without raising
+                with external_call("Page", "fetch") as call:
+                    call.error = error
+        self.assertEqual([r["timed_out"] for r in db.rows], [True, True, False, True, True, False])
+        self.assertTrue(all(r["duration_ms"] >= 0 for r in db.rows))
+
     def test_nothing_is_recorded_outside_a_job_or_when_cancelled(self) -> None:
         db = FakeDb()
         with recording(db, 1), self.assertRaises(KeyError), external_call("Dreamina", "make video", ignore=(KeyError,)):
